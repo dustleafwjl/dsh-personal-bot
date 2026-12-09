@@ -20,7 +20,7 @@ function fakeResponse() {
   }
 }
 
-async function harness(t) {
+async function harness(t, services = {}) {
   const home = await fs.mkdtemp(path.join(os.tmpdir(), 'personal-bot-ui-'))
   const previous = process.env.DSH_HOME
   process.env.DSH_HOME = home
@@ -35,8 +35,8 @@ async function harness(t) {
     effect(callback) {
       return callback()
     },
-    get() {
-      return undefined
+    get(name) {
+      return services[name]
     },
   }
   apply(ctx)
@@ -55,9 +55,18 @@ async function writeState(home, state) {
   return directory
 }
 
-function call(route, method, url, headers = { host: '127.0.0.1:56189' }) {
+function call(route, method, url, headers = { host: '127.0.0.1:56189' }, body) {
   const res = fakeResponse()
-  return route.handler({ method, url, headers }, res).then(() => res)
+  const payload = body === undefined ? [] : [Buffer.from(JSON.stringify(body), 'utf8')]
+  const req = {
+    method,
+    url,
+    headers,
+    async *[Symbol.asyncIterator]() {
+      for (const chunk of payload) yield chunk
+    },
+  }
+  return route.handler(req, res).then(() => res)
 }
 
 test('serves the space and ledger snapshot, stripping mirror bookkeeping', async (t) => {
@@ -154,4 +163,115 @@ test('returns an empty snapshot when state.json does not exist', async (t) => {
   assert.equal(payload.missing, true)
   assert.deepEqual(payload.spaces, [])
   assert.deepEqual(payload.ledger, [])
+})
+
+test('reports a version/capability handshake and rejects non-POST answer with a structured error', async (t) => {
+  const { route } = await harness(t)
+  const version = await call(route, 'GET', '/plugins/dsh-personal-bot/version')
+  assert.equal(version.status, 200)
+  const payload = JSON.parse(version.body)
+  assert.equal(payload.ok, true)
+  assert.equal(payload.apiVersion, 2)
+  assert.ok(payload.capabilities.includes('answer'))
+
+  const wrongMethod = await call(route, 'GET', '/plugins/dsh-personal-bot/answer')
+  assert.equal(wrongMethod.status, 405)
+  assert.deepEqual(JSON.parse(wrongMethod.body), { ok: false, error: 'POST required', code: 'method-not-allowed' })
+})
+
+test('imports a hand-edited brief and answers an open question inline', async (t) => {
+  const followups = []
+  const { home, route } = await harness(t, {
+    agents: {
+      get(sessionId) {
+        return {
+          followup(message) {
+            followups.push({ sessionId, message })
+          },
+        }
+      },
+    },
+  })
+  const directory = await writeState(home, {
+    version: 1,
+    spaces: {
+      sp_answer: {
+        id: 'sp_answer',
+        name: '发布准备',
+        goal: '发布',
+        status: 'active',
+        revision: 1,
+        updatedAt: '2026-12-09T01:00:00.000Z',
+        brief: {
+          progress: '待决定',
+          suggestions: [],
+          conventions: [],
+          decisions: [],
+          log: [],
+          openQuestions: [],
+          nextSteps: [],
+        },
+        tasks: [{ id: 'tk_1', title: '发布', status: 'awaiting_user', sessionId: 'session-1' }],
+        verifications: [],
+      },
+    },
+    ledger: [],
+  })
+  await fs.mkdir(path.join(directory, 'spaces'), { recursive: true })
+  await fs.writeFile(
+    path.join(directory, 'spaces', 'sp_answer.md'),
+    [
+      '# 发布准备',
+      '',
+      '目标：发布',
+      '',
+      '## 最新进展',
+      '- 待决定',
+      '',
+      '## 推进建议',
+      '',
+      '## 约定',
+      '',
+      '## 已定事项',
+      '',
+      '## 进展',
+      '',
+      '## 待定问题',
+      '- 用哪个 registry 发布？（问过 1 次）',
+      '',
+      '## 下一步',
+      '',
+    ].join('\n'),
+    'utf8',
+  )
+  const first = await call(route, 'GET', '/plugins/dsh-personal-bot/state')
+  const firstPayload = JSON.parse(first.body)
+  const question = firstPayload.spaces[0].brief.openQuestions[0]
+  assert.equal(question.question, '用哪个 registry 发布？')
+  assert.equal(question.status, 'open')
+
+  const answered = await call(
+    route,
+    'POST',
+    '/plugins/dsh-personal-bot/answer',
+    { host: '127.0.0.1:56189', 'content-type': 'application/json' },
+    { spaceId: 'sp_answer', question: '用哪个 registry 发布？', answer: '用官方 registry' },
+  )
+  const answerPayload = JSON.parse(answered.body)
+  assert.equal(answered.status, 200)
+  assert.equal(answerPayload.ok, true)
+  assert.equal(answerPayload.answered, true)
+  assert.equal(answerPayload.delivered, true)
+  assert.equal(followups.length, 1)
+  assert.equal(followups[0].sessionId, 'session-1')
+  assert.equal(followups[0].message.source.kind, 'personal-bot/notification')
+  assert.match(followups[0].message.content[0].text, /用官方 registry/)
+
+  const after = await call(route, 'GET', '/plugins/dsh-personal-bot/state')
+  const afterSpace = JSON.parse(after.body).spaces[0]
+  assert.equal(afterSpace.brief.openQuestions[0].status, 'answered')
+  assert.equal(afterSpace.brief.openQuestions[0].answer, '用官方 registry')
+  const brief = await fs.readFile(path.join(directory, 'spaces', 'sp_answer.md'), 'utf8')
+  assert.match(brief, /answered/)
+  assert.match(brief, /用官方 registry/)
 })

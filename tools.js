@@ -11,6 +11,8 @@ import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { classifyReleaseFailure, releaseConfirmation, validateReleaseConfirmation } from './lib/release.js'
+import { auditQuestionCoverage, findQuestionLikeSentences } from './lib/hitl.js'
+import { formatAttempts, isUnhelpfulAnswer, rankCandidates } from './lib/routing.js'
 import {
   BRIEF_SECTIONS,
   LEDGER_KINDS,
@@ -216,7 +218,7 @@ function createTools(store, ctx) {
       execute: async (args, exec) => definition.run(args ?? {}, exec),
     })
 
-  const dispatchToSession = async ({ sessionId, text, mode = 'queue', timeoutMinutes = 15, exec }) => {
+  const dispatchToSession = async ({ sessionId, text, mode = 'queue', timeoutMinutes = 15, exec, silent = false }) => {
     const originSessionId = exec?.agent?.session?.id ?? exec?.agent?.id
     if (!originSessionId) throw new Error('无法确定发起会话，不能登记完成通知。')
     const controller = ctx.get?.('sessionController')
@@ -227,6 +229,7 @@ function createTools(store, ctx) {
       targetSessionId: sessionId,
       originSessionId,
       timeoutMs: timeoutMinutes * 60_000,
+      silent,
     })
     try {
       const result = await controller.prompt(
@@ -242,6 +245,8 @@ function createTools(store, ctx) {
         accepted: result?.accepted === true,
         notification: waiter.installed,
         timeoutMinutes,
+        installed: waiter.installed,
+        result: waiter.result,
       }
     } catch (error) {
       waiter.cancel()
@@ -347,6 +352,16 @@ function createTools(store, ctx) {
         .map((result) => [result.sessionId, result.value?.title?.title]),
     )
     const liveIds = new Set((ctx.get?.('agents')?.list?.() ?? []).map((agent) => agent.id))
+    const recentById = new Map()
+    for (const id of ids.slice(0, 20)) {
+      try {
+        const surface = query?.readSurface ? await query.readSurface(id) : undefined
+        const events = Array.isArray(surface?.events) ? surface.events.slice(-12) : []
+        recentById.set(id, JSON.stringify(events).slice(0, 12_000))
+      } catch {
+        recentById.set(id, '')
+      }
+    }
     const candidates = ids
       .map((id) => {
         const header = headerById.get(id)
@@ -360,16 +375,14 @@ function createTools(store, ctx) {
           preset: header?.agentPreset ?? '',
           running: liveIds.has(id),
           updatedAt,
+          path: workspace.path,
+          recentText: recentById.get(id) ?? '',
         }
       })
       .filter(Boolean)
     const withProjectContext = candidates.filter((candidate) => candidate.preset !== 'personal-bot')
     const source = withProjectContext.length > 0 ? withProjectContext : candidates
-    source.sort((left, right) => {
-      if (left.running !== right.running) return left.running ? -1 : 1
-      return right.updatedAt - left.updatedAt
-    })
-    return source.slice(0, 5)
+    return rankCandidates(source, question).slice(0, 5)
   }
 
   add({
@@ -664,6 +677,14 @@ function createTools(store, ctx) {
         for (const space of Object.values(state.spaces)) {
           const task = space.tasks.find((item) => item.id === taskId)
           if (!task) continue
+          if (['completed', 'canceled', 'closed_verified'].includes(status)) {
+            const openQuestions = (space.brief?.openQuestions ?? []).filter((item) => item.status === 'open')
+            if (openQuestions.length > 0) {
+              throw new Error(
+                `不能带着 ${openQuestions.length} 个 open 待决问题关闭任务；先用 personal_bot_question_update 标 answered/shelved/expired，或继续等。`,
+              )
+            }
+          }
           if (status !== undefined) task.status = status
           if (agentName !== undefined && agentName) task.agentName = agentName
           if (sessionId !== undefined && sessionId) task.sessionId = sessionId
@@ -897,8 +918,17 @@ function createTools(store, ctx) {
         const task = taskId ? space.tasks.find((item) => item.id === taskId) : undefined
         if (task) {
           if (!['canceled', 'closed_takeover'].includes(task.status)) {
-            if (verdict === 'pass' || verdict === 'pass_with_issues') task.status = 'closed_verified'
-            else if (verdict === 'rework') task.status = 'running'
+            if (verdict === 'pass' || verdict === 'pass_with_issues') {
+              const openQuestions = (space.brief?.openQuestions ?? []).filter((item) => item.status === 'open')
+              if (openQuestions.length > 0) {
+                throw new Error(
+                  `不能带着 ${openQuestions.length} 个 open 待决问题把任务标记 closed_verified；先处理问题或继续等。`,
+                )
+              }
+              task.status = 'closed_verified'
+            } else if (verdict === 'rework') {
+              task.status = 'running'
+            }
           }
           task.verifiedAt = record.at
           task.updatedAt = record.at
@@ -1051,7 +1081,7 @@ function createTools(store, ctx) {
   add({
     name: 'personal_bot_ask_project',
     description:
-      '按项目路径或名称定位最可能掌握上下文的已有会话，把用户的问题投给它；协调者只负责路由、转达和判断，不自己扫项目文件回答进展。工具返回选中的会话和备选会话；目标回答后以内部回执回到本对话，用户界面不显示回执。若目标说不知道、回答为空或超时，用 excludeSessionIds 再问下一条，或明确告诉用户无人能答。',
+      '按项目路径或名称定位最可能掌握上下文的已有会话，把用户的问题投给它；协调者只负责路由、转达和判断，不自己扫项目文件回答进展。候选按标题+最近消息+工作区路径的关键词相关性排序，活跃度只作同分次序；自动最多试 3 条，拒绝/空答/答非所问会重按相关性换下一条，最后给出已问会话与各自回答。excludeSessionIds 仍可用于手动跳过。',
     parameters: json(
       {
         project: string('项目路径或工作区名称，例如 D:\\work\\app 或 game-project'),
@@ -1100,35 +1130,103 @@ function createTools(store, ctx) {
           workspace: workspace.title,
         }
       }
-      const target = candidates[0]
-      const prompt = `用户想了解「${workspace.title}」的进展，问：${question}\n\n请只根据你手头已有的项目上下文回答；如果不知道，请直接说“不知道”，不要编造，也不要执行与回答无关的写操作。`
-      const outcome = await dispatchToSession({
-        sessionId: target.id,
-        text: prompt,
-        mode: 'queue',
-        timeoutMinutes,
-        exec,
-      })
+      const promptFor = (candidate) =>
+        `用户想了解「${workspace.title}」的进展，问：${question}\n\n请只根据你手头已有的项目上下文回答；如果不知道，请直接说“不知道”，不要编造，也不要执行与回答无关的写操作。`
       const alternatives = candidates
         .slice(1)
-        .map((candidate) => `${candidate.title}（${candidate.id}${candidate.running ? '，运行中' : ''}）`)
+        .map(
+          (candidate) =>
+            `${candidate.title}（${candidate.id}${candidate.running ? '，运行中' : ''}；${candidate.reasons.join('，') || '无命中关键词'}）`,
+        )
         .join('、')
+      const attempts = []
+      const maxAttempts = Math.min(3, candidates.length)
+      for (let index = 0; index < maxAttempts; index += 1) {
+        const candidate = candidates[index]
+        const outcome = await dispatchToSession({
+          sessionId: candidate.id,
+          text: promptFor(candidate),
+          mode: 'queue',
+          timeoutMinutes,
+          exec,
+          silent: true,
+        })
+        if (!outcome.installed) {
+          return {
+            text: [
+              `已定位项目「${workspace.title}」（${workspace.path}），选择相关性最高的会话「${candidate.title}」（${candidate.id}）。`,
+              `选择理由：${candidate.reasons.join('；') || '无关键词命中，按活跃度排序'}。`,
+              `已把问题投递给它；注意当前进程没有启用跨会话通知监听，无法自动判断回答质量或重试。`,
+              alternatives ? `备选会话：${alternatives}` : '',
+            ]
+              .filter(Boolean)
+              .join('\n'),
+            found: true,
+            workspace: workspace.title,
+            sessionId: candidate.id,
+            title: candidate.title,
+            accepted: outcome.accepted,
+            notification: false,
+            reasoning: candidate.reasons,
+            alternatives: candidates.slice(1),
+          }
+        }
+        const result = await outcome.result
+        const conclusion = String(result?.conclusion ?? '').trim()
+        const unhelpful = result?.kind !== 'completed' || isUnhelpfulAnswer(conclusion, question)
+        attempts.push({
+          sessionId: candidate.id,
+          title: candidate.title,
+          answer: conclusion,
+          kind: result?.kind ?? 'unknown',
+          unhelpful,
+          score: candidate.score,
+          matchedKeywords: candidate.matchedKeywords,
+          reasons: candidate.reasons,
+        })
+        if (!unhelpful) {
+          return {
+            text: [
+              `已定位项目「${workspace.title}」（${workspace.path}），选择并验证了会话「${candidate.title}」（${candidate.id}）。`,
+              `选择理由：${candidate.reasons.join('；') || '无关键词命中，按活跃度排序'}。`,
+              `回答：${conclusion}`,
+              attempts.length > 1 ? `自动重试记录：\n${formatAttempts(attempts)}` : '',
+              alternatives ? `备选会话：${alternatives}` : '',
+            ]
+              .filter(Boolean)
+              .join('\n'),
+            found: true,
+            workspace: workspace.title,
+            sessionId: candidate.id,
+            title: candidate.title,
+            accepted: outcome.accepted,
+            notification: true,
+            answer: conclusion,
+            attempts,
+            reasoning: candidate.reasons,
+            alternatives: candidates.slice(index + 1),
+          }
+        }
+        // Re-rank the remaining sessions by the same question + the failed
+        // answer's terms, so the next pick is not just the next list item.
+        candidates.splice(index + 1, candidates.length, ...rankCandidates(
+          candidates.slice(index + 1),
+          `${question} ${conclusion}`.slice(0, 2000),
+        ))
+      }
       return {
         text: [
-          `已定位项目「${workspace.title}」（${workspace.path}），选择最相关的会话「${target.title}」（${target.id}${target.running ? '，运行中' : ''}）。`,
-          `已把问题投递给它；它回答后内部回执会自动回到本对话，我再向用户汇报。`,
-          alternatives ? `备选会话：${alternatives}` : '',
-          outcome.notification ? '' : '注意：当前进程没有启用跨会话通知监听，本次不会自动回传。',
+          `项目「${workspace.title}」（${workspace.path}）没有能回答的会话。`,
+          `已自动问过 ${attempts.length} 条，均答非所问、拒绝或超时：`,
+          formatAttempts(attempts),
+          alternatives ? `其余候选：${alternatives}` : '',
         ]
           .filter(Boolean)
           .join('\n'),
-        found: true,
+        found: false,
         workspace: workspace.title,
-        sessionId: target.id,
-        title: target.title,
-        accepted: outcome.accepted,
-        notification: outcome.notification,
-        alternatives: candidates.slice(1),
+        attempts,
+        triedSessionIds: attempts.map((attempt) => attempt.sessionId),
       }
     },
   })
@@ -1319,6 +1417,228 @@ function createTools(store, ctx) {
           .join('\n'),
         ok: verifyVersion.ok,
         steps,
+      }
+    },
+  })
+
+  add({
+    name: 'personal_bot_create_session',
+    description:
+      '在指定工作区/项目下新建一条可见会话（与用户手动点“新会话”同形态，会出现在左侧列表、可点开/插话/监督），并把首条任务发给它。用于需要用户看得见的项目工作；一次性重活可用 subagent。返回新会话 sessionId，后续可用 personal_bot_session_send 继续追踪。',
+    parameters: json(
+      {
+        project: string('项目路径或工作区名称，例如 D:\\Workspace\\app 或 game-project'),
+        task: string('首条任务文本，作为新会话的第一条用户消息'),
+        agentPreset: string('可选预设，默认 standard；可填 standard/minimal/cordis/ptc，不要用 personal-bot'),
+        timeoutMinutes: integer('等待首条任务完成的超时，默认 15，范围 1–240', {
+          minimum: 1,
+          maximum: 240,
+        }),
+      },
+      ['project', 'task'],
+    ),
+    run: async (args, exec) => {
+      const project = readText(args.project, 'project', { required: true, max: 1000 })
+      const task = readText(args.task, 'task', { required: true, max: 12000 })
+      const requestedPreset = readText(args.agentPreset, 'agentPreset', { max: 100 }) || 'standard'
+      if (requestedPreset === 'personal-bot') {
+        throw new Error('不要用 personal-bot 预设创建项目工作会话；请用 standard/minimal/cordis/ptc。')
+      }
+      const timeoutMinutes = readInteger(args.timeoutMinutes, 'timeoutMinutes', { min: 1, max: 240 }) ?? 15
+      const originSessionId = exec?.agent?.session?.id ?? exec?.agent?.id
+      if (!originSessionId) throw new Error('无法确定发起会话，不能登记完成通知。')
+      const registry = ctx.get?.('workspaceRegistry')
+      if (!registry || typeof registry.list !== 'function') {
+        throw new Error('当前 DSH 进程没有 workspaceRegistry，无法定位项目。')
+      }
+      const matches = resolveProject(registry, project)
+      if (matches.length === 0) {
+        return { text: `没有找到项目「${project}」，未创建会话。`, created: false }
+      }
+      const workspace = matches[0]
+      const controller = ctx.get?.('sessionController')
+      if (!controller || typeof controller.create !== 'function' || typeof controller.prompt !== 'function') {
+        throw new Error('当前 DSH 进程没有可用的 sessionController.create/prompt。')
+      }
+      const created = await controller.create({
+        workspaceId: workspace.workspaceId,
+        agentPreset: requestedPreset,
+      })
+      const sessionId = created?.sessionId
+      if (!sessionId) throw new Error('创建会话失败：没有返回 sessionId。')
+      const waiter = waitForSessionEnd(ctx, {
+        targetSessionId: sessionId,
+        originSessionId,
+        timeoutMs: timeoutMinutes * 60_000,
+      })
+      try {
+        await controller.prompt(
+          {
+            requestId: randomUUID(),
+            sessionId,
+            mode: 'queue',
+            content: [{ type: 'text', text: task }],
+          },
+          new AbortController().signal,
+        )
+      } catch (error) {
+        waiter.cancel()
+        return {
+          text: `已创建会话 ${sessionId}，但首条任务发送失败：${classifyReleaseFailure(`${error?.message ?? error}`)}。会话不会被删除，请用户或协调者手动检查。`,
+          created: true,
+          sessionId,
+          taskSent: false,
+        }
+      }
+      return {
+        text: [
+          `已在项目「${workspace.title}」（${workspace.path}）新建可见会话。`,
+          `会话 ID：${sessionId}`,
+          `预设：${created.agentPreset ?? requestedPreset}`,
+          `首条任务已投递；用户可在左侧该工作区看到这条会话并点开/插话/监督。`,
+          waiter.installed ? '该会话结束时，内部回执会自动回到本对话。' : '注意：当前进程没有安装跨会话通知监听。',
+        ].join('\n'),
+        created: true,
+        sessionId,
+        workspace: workspace.title,
+        agentPreset: created.agentPreset ?? requestedPreset,
+        taskSent: true,
+        notification: waiter.installed,
+      }
+    },
+  })
+
+  add({
+    name: 'personal_bot_ask_user',
+    description:
+      '原子地记录并发出一个待决问题：把问题以 open 状态写入事项简报（含 id、问过次数、最近提问时间、关联会话），并让它出现在右侧抽屉「等你决定」。这是持久 HITL 提问的唯一入口；不要只在对话里问而漏写简报。记录失败则整个动作失败。同一问题已 open 时只递增询问次数，最多 3 次。',
+    parameters: json(
+      {
+        spaceId: string('事项 ID，例如 sp_...'),
+        question: string('要问用户的具体问题'),
+        sessionId: string('可选：与该问题关联的会话 ID'),
+      },
+      ['spaceId', 'question'],
+    ),
+    run: async (args) => {
+      const spaceId = readText(args.spaceId, 'spaceId', { required: true, max: 100 })
+      const question = readText(args.question, 'question', { required: true, max: 2000 })
+      const sessionId = readText(args.sessionId, 'sessionId', { max: 200 })
+      const result = await store.mutate(async (state) => {
+        const space = requireSpace(state, spaceId)
+        await store.syncSpaceEdits(space)
+        space.brief.openQuestions ??= []
+        const existing = space.brief.openQuestions.find(
+          (item) => item.status === 'open' && item.question === question,
+        )
+        if (existing) {
+          if ((existing.askedCount ?? 0) >= 3) {
+            throw new Error(`这个问题已经问过 ${existing.askedCount} 次，不能继续追问；请用户回答或标 shelved/expired。`)
+          }
+          existing.askedCount = (existing.askedCount ?? 0) + 1
+          existing.lastAskedAt = nowIso()
+          if (sessionId) existing.sessionId = sessionId
+          existing.id ??= newId('q')
+          await store.writeBrief(space)
+          return { question: existing, created: false, space }
+        }
+        const created = {
+          id: newId('q'),
+          question,
+          status: 'open',
+          askedCount: 1,
+          lastAskedAt: nowIso(),
+          ...(sessionId ? { sessionId } : {}),
+        }
+        space.brief.openQuestions.push(created)
+        await store.writeBrief(space)
+        return { question: created, created: true, space }
+      })
+      return {
+        text: [
+          `${result.created ? '已记录并发出' : '已再次发出'}待决问题「${question}」（${result.question.id}）。`,
+          `它现在在右侧抽屉「等你决定」和事项「${result.space.name}」简报里，状态 open，问过 ${result.question.askedCount} 次。`,
+          '请结束本轮等待用户回答；不要只把问题留在对话文本里。',
+        ].join('\n'),
+        questionId: result.question.id,
+        askedCount: result.question.askedCount,
+      }
+    },
+  })
+
+  add({
+    name: 'personal_bot_question_update',
+    description:
+      '更新待决问题状态：open（追问，最多 3 次）、answered（必须带 answer）、shelved 或 expired（必须带 reason）。用于生命周期和结项前显式处理，不能带着 open 问题收尾。',
+    parameters: json(
+      {
+        spaceId: string('事项 ID'),
+        questionId: string('问题 ID，例如 q_...'),
+        status: string('新状态', { enum: ['open', 'answered', 'shelved', 'expired'] }),
+        answer: string('status=answered 时的原始答复'),
+        reason: string('shelved/expired 的原因'),
+      },
+      ['spaceId', 'questionId', 'status'],
+    ),
+    run: async (args) => {
+      const spaceId = readText(args.spaceId, 'spaceId', { required: true, max: 100 })
+      const questionId = readText(args.questionId, 'questionId', { required: true, max: 100 })
+      const status = readKind(args.status, 'status', ['open', 'answered', 'shelved', 'expired'])
+      const answer = readText(args.answer, 'answer', { max: 12000 })
+      const reason = readText(args.reason, 'reason', { max: 2000 })
+      if (status === 'answered' && !answer) throw new Error('answered 状态必须带 answer。')
+      if ((status === 'shelved' || status === 'expired') && !reason) throw new Error(`${status} 状态必须带 reason。`)
+      const result = await store.mutate(async (state) => {
+        const space = requireSpace(state, spaceId)
+        await store.syncSpaceEdits(space)
+        const question = (space.brief.openQuestions ?? []).find((item) => item.id === questionId)
+        if (!question) throw new Error(`事项 ${spaceId} 里没有问题 ${questionId}。`)
+        if (status === 'open') {
+          if ((question.askedCount ?? 0) >= 3) throw new Error('同一问题最多追问 3 次。')
+          question.askedCount = (question.askedCount ?? 0) + 1
+          question.lastAskedAt = nowIso()
+        }
+        question.status = status
+        if (status === 'answered') {
+          question.answer = answer
+          question.answeredAt = nowIso()
+        }
+        if (reason) question.reason = reason
+        await store.writeBrief(space)
+        return { question, space }
+      })
+      return {
+        text: `问题「${questionId}」已更新为 ${status}。`,
+        questionId,
+        status,
+      }
+    },
+  })
+
+  add({
+    name: 'personal_bot_question_audit',
+    description:
+      '软自检：扫描一段准备汇报给用户的文本，找出像“要不要/是否/建议你/需要你”这样的问句，并核对事项简报里是否有对应 open 待决问题。只告警，不阻断正常陈述；有告警时应在汇报前用 personal_bot_ask_user 补记录，或确认这是普通陈述。',
+    parameters: json({
+      text: string('准备发给用户的汇报/草稿文本'),
+      spaceId: string('只检查某个事项；省略则检查所有活跃事项'),
+    }),
+    run: async (args) => {
+      const text = readText(args.text, 'text', { required: true, max: 20000 })
+      const spaceId = readText(args.spaceId, 'spaceId', { max: 100 })
+      const state = await store.read()
+      const spaces = spaceId
+        ? [requireSpace(state, spaceId)]
+        : Object.values(state.spaces ?? {}).filter((space) => space.status === 'active')
+      const questions = spaces.flatMap((space) => space.brief?.openQuestions ?? [])
+      const warnings = auditQuestionCoverage(text, questions)
+      const candidates = findQuestionLikeSentences(text)
+      return {
+        text: warnings.length === 0
+          ? `问句自检通过：${candidates.length} 个问句式片段都有对应 open 待决问题，或没有问句。`
+          : `问句自检发现 ${warnings.length} 个问句不在待决问题里：\n${warnings.map((item) => `- ${item}`).join('\n')}\n\n请先用 personal_bot_ask_user 记录，或确认它们只是普通陈述。`,
+        warnings,
+        candidates,
       }
     },
   })
@@ -1528,6 +1848,9 @@ export const TOOL_NAMES = [
   'personal_bot_space_update',
   'personal_bot_task_add',
   'personal_bot_task_update',
+  'personal_bot_ask_user',
+  'personal_bot_question_update',
+  'personal_bot_question_audit',
   'personal_bot_ledger_add',
   'personal_bot_ledger_list',
   'personal_bot_ledger_update',
@@ -1536,6 +1859,7 @@ export const TOOL_NAMES = [
   'personal_bot_verify_amend',
   'personal_bot_verify_list',
   'personal_bot_session_send',
+  'personal_bot_create_session',
   'personal_bot_ask_project',
   'personal_bot_release_check',
   'personal_bot_release_apply',

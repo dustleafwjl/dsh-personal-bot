@@ -6,6 +6,8 @@ window.__ModuleLoader__.load({
     const NS = 'personal-bot'
     const PANEL_ID = 'personal-bot'
     const ROUTE = '/plugins/dsh-personal-bot/state'
+const HOST_INFO_ROUTE = '/plugins/dsh-personal-bot/version'
+const EXPECTED_HOST_API = 2
     const STATUS_TAB_IDS = ['workspaces', 'sessions', 'spaces', 'ledger', 'settings']
     const STATUS_TAB_LABEL_KEYS = {
       workspaces: 'tabWorkspaces',
@@ -125,6 +127,24 @@ window.__ModuleLoader__.load({
       email: '邮件',
       otherIm: '其他 IM',
       notConnected: '尚未接入',
+      cancel: '取消',
+      reply: '回复',
+      submit: '提交',
+      replyPlaceholder: '写下你的回答（纯文本）…',
+      replySavedOnly: '已写回简报，但答复未投递到会话。',
+      answerError: '提交失败：',
+      hostChecking: '正在检查后台版本…',
+      hostOutdated: '界面与后台版本不一致，请重启应用后再试。',
+      hostCapabilities: '内联回复、发布执行、新建会话、按项目问话需要重启后恢复。',
+      history: '历史',
+      historyEmpty: '还没有已处理的待决问题',
+      expand: '展开',
+      collapse: '收起',
+      answerSaved: '已记录回答；这条已移入历史。',
+      statusOpen: '未决',
+      statusAnswered: '已答',
+      statusShelved: '已搁置',
+      statusExpired: '已过期',
       settingsData: '数据与诊断',
       projectSection: '项目',
       noProjectMatch: '没有匹配的项目',
@@ -274,6 +294,24 @@ window.__ModuleLoader__.load({
       email: 'Email',
       otherIm: 'Other IM',
       notConnected: 'Not connected',
+      cancel: 'Cancel',
+      reply: 'Reply',
+      submit: 'Submit',
+      replyPlaceholder: 'Write your answer (plain text)…',
+      replySavedOnly: 'Saved to the brief, but the answer was not delivered to a session.',
+      answerError: 'Submit failed: ',
+      hostChecking: 'Checking the background version…',
+      hostOutdated: 'The interface and background version do not match. Restart the app and try again.',
+      hostCapabilities: 'Inline replies, release execution, new visible sessions and project questions return after restart.',
+      history: 'History',
+      historyEmpty: 'No resolved questions yet',
+      expand: 'Expand',
+      collapse: 'Collapse',
+      answerSaved: 'Answer saved; this item moved to history.',
+      statusOpen: 'open',
+      statusAnswered: 'answered',
+      statusShelved: 'shelved',
+      statusExpired: 'expired',
       settingsData: 'Data and diagnostics',
       projectSection: 'Projects',
       noProjectMatch: 'No matching project',
@@ -559,8 +597,35 @@ button.pb-drawer-row:hover .pb-drawer-row-main strong{color:var(--dsw-alias-bran
 .pb-drawer-row-main{display:flex;flex-direction:column;gap:2px;min-width:0;flex:1 1 auto}
 .pb-drawer-row-main strong{font-size:12.5px;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .pb-drawer-row-main span{color:var(--dsw-alias-label-secondary);font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pb-drawer-row-main .pb-drawer-question{white-space:normal;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;line-height:1.5;word-break:break-word}
+.pb-drawer-row-main .pb-drawer-question.is-expanded{display:block;-webkit-line-clamp:unset}
 .pb-drawer-duration{flex:0 0 auto;color:var(--dsw-alias-label-secondary);font-size:12px;white-space:nowrap}
 .pb-drawer-empty{margin:0;padding:10px 0;color:var(--dsw-alias-label-secondary);font-size:12px}
+.pb-drawer-success{margin:6px 0 0;color:var(--dsw-alias-label-secondary);font-size:12px;line-height:1.5}
+.pb-drawer-question{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;line-height:1.5;word-break:break-word}
+.pb-drawer-question.is-expanded{display:block;-webkit-line-clamp:unset}
+.pb-drawer-space{display:block;margin-top:3px;color:var(--dsw-alias-label-tertiary);font-size:11px}
+.pb-drawer-history-toggle{display:flex;align-items:center;justify-content:space-between;width:100%;border:0;border-bottom:1px solid var(--dsw-alias-border-l1);background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;font-size:12px;padding:0 0 6px;cursor:pointer}
+.pb-drawer-history-row{padding:9px 0;border-bottom:1px solid var(--dsw-alias-border-l1)}
+.pb-drawer-history-row:last-child{border-bottom:0}
+.pb-drawer-history-head{display:flex;align-items:flex-start;gap:8px;justify-content:space-between}
+.pb-drawer-history-question{font-size:12.5px;line-height:1.5;word-break:break-word}
+.pb-drawer-history-status{flex:0 0 auto;color:var(--dsw-alias-label-tertiary);font-size:11px;border:1px solid var(--dsw-alias-border-l1);border-radius:999px;padding:1px 6px}
+.pb-drawer-history-meta{display:flex;gap:10px;margin-top:4px;color:var(--dsw-alias-label-tertiary);font-size:11px}
+.pb-drawer-history-answer{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;margin-top:4px;color:var(--dsw-alias-label-secondary);font-size:12px;line-height:1.5;white-space:pre-wrap;word-break:break-word}
+.pb-drawer-history-answer.is-expanded{display:block;-webkit-line-clamp:unset}
+.pb-drawer-banner{margin:8px 0 0;padding:8px 9px;border:1px solid var(--dsw-alias-border-l1);border-left:3px solid var(--dsw-alias-brand-primary);border-radius:5px;color:var(--dsw-alias-label-secondary);font-size:12px;line-height:1.5}
+.pb-drawer-error{margin:6px 0 0;color:var(--dsw-alias-label-secondary);font-size:12px;line-height:1.5}
+.pb-drawer-wait{border-bottom:1px solid var(--dsw-alias-border-l1)}
+.pb-drawer-wait:last-child{border-bottom:0}
+.pb-drawer-wait .pb-drawer-row{border-bottom:0}
+.pb-drawer-row-actions{display:flex;align-items:center;gap:8px;flex:0 0 auto}
+.pb-drawer-reply{padding:0 0 10px;display:flex;flex-direction:column;gap:8px}
+.pb-drawer-reply textarea{width:100%;box-sizing:border-box;min-height:64px;resize:vertical;background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-primary);border:1px solid var(--dsw-alias-border-l1);border-radius:7px;padding:7px 8px;font:inherit;font-size:12.5px;line-height:1.5}
+.pb-drawer-reply textarea:focus{outline:none;border-color:var(--dsw-alias-brand-primary)}
+.pb-drawer-reply-actions{display:flex;align-items:center;gap:10px}
+.pb-drawer-submit{appearance:none;border:1px solid var(--dsw-alias-brand-primary);background:var(--dsw-alias-brand-primary);color:var(--dsw-alias-bg-layer-1);border-radius:6px;padding:4px 10px;font:inherit;font-size:12px;cursor:pointer}
+.pb-drawer-submit:disabled{opacity:.45;cursor:default}
 .pb-drawer-setting{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:9px 0;border-bottom:1px solid var(--dsw-alias-border-l1);font-size:12.5px;min-height:20px}
 .pb-drawer-setting:last-of-type{border-bottom:0}
 .pb-drawer-setting.is-disabled{color:var(--dsw-alias-label-tertiary)}
@@ -1419,6 +1484,38 @@ button.pb-drawer-row:hover .pb-drawer-row-main strong{color:var(--dsw-alias-bran
       const [receipts, setReceipts] = React.useState(receiptsVisible)
       const [reminder, setReminder] = React.useState(readReminderPreference)
       const [copied, setCopied] = React.useState(false)
+      const [replyKey, setReplyKey] = React.useState(null)
+      const [replyText, setReplyText] = React.useState('')
+      const [replyBusy, setReplyBusy] = React.useState(false)
+      const [replyError, setReplyError] = React.useState(null)
+      const [replyNotice, setReplyNotice] = React.useState(null)
+      const [historyOpen, setHistoryOpen] = React.useState(false)
+      const [expandedQuestions, setExpandedQuestions] = React.useState(() => new Set())
+      const [expandedAnswers, setExpandedAnswers] = React.useState(() => new Set())
+      const [hostState, setHostState] = React.useState('checking')
+      React.useEffect(() => {
+        let cancelled = false
+        fetch(HOST_INFO_ROUTE, { cache: 'no-store', headers: { accept: 'application/json' } })
+          .then(async (response) => {
+            if (!response.ok) return null
+            return response.json()
+          })
+          .then((info) => {
+            if (cancelled) return
+            const compatible =
+              info?.ok === true &&
+              info.apiVersion === EXPECTED_HOST_API &&
+              Array.isArray(info.capabilities) &&
+              info.capabilities.includes('answer')
+            setHostState(compatible ? 'ready' : 'outdated')
+          })
+          .catch(() => {
+            if (!cancelled) setHostState('outdated')
+          })
+        return () => {
+          cancelled = true
+        }
+      }, [])
       const spaces = (data?.spaces ?? []).filter((space) => space.status === 'active')
       const running = inventory.sessions.filter(
         (session) => session.status?.running ?? session.running,
@@ -1428,6 +1525,7 @@ button.pb-drawer-row:hover .pb-drawer-row-main strong{color:var(--dsw-alias-bran
       )
       const questions = []
       for (const space of spaces) {
+        if ((space.status ?? 'active') !== 'active') continue
         const linked = Array.isArray(space.tasks)
           ? space.tasks.find((task) => task && task.sessionId)
           : undefined
@@ -1435,6 +1533,10 @@ button.pb-drawer-row:hover .pb-drawer-row-main strong{color:var(--dsw-alias-bran
           if (question.status !== 'open') continue
           questions.push({
             key: `${space.id}:${question.question}`,
+            kind: 'question',
+            spaceId: space.id,
+            questionId: question.id,
+            question: question.question,
             text: question.question,
             space: space.name,
             sessionId: linked?.sessionId,
@@ -1444,17 +1546,97 @@ button.pb-drawer-row:hover .pb-drawer-row-main strong{color:var(--dsw-alias-bran
       const waiting = [
         ...waitingSessions.map((session) => ({
           key: `session:${session.id}`,
+          kind: 'session',
           text: `${session.title || session.displayTitle || t('noSessionTitle')} 在等你决定`,
           space: session.workspace?.title || t('ungrouped'),
           sessionId: session.id,
         })),
         ...questions,
       ]
+      const history = []
+      for (const space of spaces) {
+        for (const question of space.brief?.openQuestions ?? []) {
+          if (question.status === 'open') continue
+          history.push({
+            key: `${space.id}:${question.id ?? question.question}`,
+            space: space.name,
+            question: question.question,
+            status: question.status,
+            answer: question.answer || question.reason || '',
+            at: question.answeredAt ?? question.lastAskedAt ?? space.updatedAt ?? '',
+          })
+        }
+      }
+      history.sort((left, right) => String(right.at).localeCompare(String(left.at)))
+      const toggleSet = (setter, key) => {
+        setter((current) => {
+          const next = new Set(current)
+          if (next.has(key)) next.delete(key)
+          else next.add(key)
+          return next
+        })
+      }
       const openSession = (sessionId) => {
         if (sessionId && typeof props.openSession === 'function') props.openSession(sessionId)
       }
       const close = () => {
         if (typeof props.closeDrawer === 'function') props.closeDrawer()
+      }
+      const submitAnswer = async (item) => {
+        const answer = replyText.trim()
+        if (!answer || replyBusy) return
+        if (hostState !== 'ready') {
+          setReplyError(t('hostOutdated'))
+          setHostState('outdated')
+          return
+        }
+        setReplyBusy(true)
+        setReplyError(null)
+        let fallbackSessionId
+        try {
+          fallbackSessionId = localStorage.getItem('personal-bot.session') || undefined
+        } catch {
+          fallbackSessionId = undefined
+        }
+        try {
+          const response = await fetch('/plugins/dsh-personal-bot/answer', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({
+              spaceId: item.spaceId,
+              questionId: item.questionId,
+              question: item.question,
+              fallbackSessionId,
+              answer,
+            }),
+          })
+          let result = {}
+          try {
+            result = await response.json()
+          } catch {
+            result = {}
+          }
+          if (!response.ok || result.ok !== true) {
+            if (response.status === 404 || response.status === 405 || /GET only/i.test(result.error ?? '')) {
+              setHostState('outdated')
+              throw new Error(t('hostOutdated'))
+            }
+            throw new Error(result.error ?? `HTTP ${response.status}`)
+          }
+          setReplyKey(null)
+          setReplyText('')
+          await snap.reload()
+          setReplyNotice(t('answerSaved'))
+          if (result.delivered === false) {
+            setReplyError(
+              `${t('replySavedOnly')}${result.deliveryError ? `（${result.deliveryError}）` : ''}`,
+            )
+          }
+        } catch (error) {
+          setReplyError(`${t('answerError')}${String(error?.message ?? error)}`)
+        } finally {
+          setReplyBusy(false)
+        }
       }
       const copyPath = () => {
         if (!data?.dataDir || !navigator.clipboard?.writeText) return
@@ -1568,6 +1750,15 @@ button.pb-drawer-row:hover .pb-drawer-row-main strong{color:var(--dsw-alias-bran
         { className: 'pb-drawer' },
         h('style', null, CSS),
         header,
+        hostState !== 'ready'
+          ? h(
+              'div',
+              { className: 'pb-drawer-banner' },
+              hostState === 'checking'
+                ? t('hostChecking')
+                : `${t('hostOutdated')} ${t('hostCapabilities')}`,
+            )
+          : null,
         h(
           'div',
           { className: 'pb-drawer-summary' },
@@ -1608,39 +1799,194 @@ button.pb-drawer-row:hover .pb-drawer-row-main strong{color:var(--dsw-alias-bran
           'section',
           { className: 'pb-drawer-section' },
           h('h3', null, t('waitingDecision')),
+          replyError ? h('p', { className: 'pb-drawer-error' }, replyError) : null,
+          replyNotice ? h('p', { className: 'pb-drawer-success' }, replyNotice) : null,
           waiting.length === 0
             ? h('p', { className: 'pb-drawer-empty' }, t('nothingWaiting'))
-            : waiting.map((item) =>
-                item.sessionId
-                  ? h(
-                      'button',
-                      {
-                        key: item.key,
-                        type: 'button',
-                        className: 'pb-drawer-row',
-                        onClick: () => openSession(item.sessionId),
-                      },
-                      h('span', { className: 'pb-drawer-dot is-waiting' }),
+            : waiting.map((item) => {
+                if (item.kind === 'session') {
+                  return h(
+                    'button',
+                    {
+                      key: item.key,
+                      type: 'button',
+                      className: 'pb-drawer-row',
+                      onClick: () => openSession(item.sessionId),
+                    },
+                    h('span', { className: 'pb-drawer-dot is-waiting' }),
+                    h(
+                      'span',
+                      { className: 'pb-drawer-row-main' },
+                      h('strong', null, item.space),
+                      h('span', null, item.text),
+                    ),
+                    h('span', { className: 'pb-drawer-duration' }, '→'),
+                  )
+                }
+                return h(
+                  'div',
+                  { key: item.key, className: 'pb-drawer-wait' },
+                  h(
+                    'div',
+                    { className: 'pb-drawer-row' },
+                    h('span', { className: 'pb-drawer-dot is-waiting' }),
+                    h(
+                      'span',
+                      { className: 'pb-drawer-row-main' },
                       h(
                         'span',
-                        { className: 'pb-drawer-row-main' },
-                        h('strong', null, item.space),
-                        h('span', null, item.text),
+                        {
+                          className: `pb-drawer-question${expandedQuestions.has(item.key) ? ' is-expanded' : ''}`,
+                          title: item.text,
+                        },
+                        item.text,
                       ),
-                      h('span', { className: 'pb-drawer-duration' }, '→'),
-                    )
-                  : h(
-                      'div',
-                      { key: item.key, className: 'pb-drawer-row' },
-                      h('span', { className: 'pb-drawer-dot is-waiting' }),
+                      h('span', { className: 'pb-drawer-space' }, item.space),
+                    ),
+                    h(
+                      'span',
+                      { className: 'pb-drawer-row-actions' },
+                      item.text.length > 40
+                        ? h(
+                            'button',
+                            {
+                              type: 'button',
+                              className: 'pb-drawer-text-button',
+                              onClick: () => toggleSet(setExpandedQuestions, item.key),
+                            },
+                            expandedQuestions.has(item.key) ? t('collapse') : t('expand'),
+                          )
+                        : null,
+                      item.sessionId
+                        ? h(
+                            'button',
+                            {
+                              type: 'button',
+                              className: 'pb-drawer-text-button',
+                              onClick: () => openSession(item.sessionId),
+                            },
+                            t('openSession'),
+                          )
+                        : null,
                       h(
-                        'span',
-                        { className: 'pb-drawer-row-main' },
-                        h('strong', null, item.space),
-                        h('span', null, item.text),
+                        'button',
+                        {
+                          type: 'button',
+                          className: 'pb-drawer-text-button',
+                          disabled: hostState !== 'ready',
+                          title: hostState === 'ready' ? undefined : t('hostOutdated'),
+                          onClick: () => {
+                            setReplyKey((current) => (current === item.key ? null : item.key))
+                            setReplyText('')
+                            setReplyError(null)
+                            setReplyNotice(null)
+                          },
+                        },
+                        replyKey === item.key ? t('cancel') : t('reply'),
                       ),
                     ),
-              ),
+                  ),
+                  replyKey === item.key
+                    ? h(
+                        'div',
+                        { className: 'pb-drawer-reply' },
+                        h('textarea', {
+                          rows: 3,
+                          value: replyText,
+                          placeholder: t('replyPlaceholder'),
+                          disabled: replyBusy || hostState !== 'ready',
+                          onChange: (event) => setReplyText(event.target.value),
+                        }),
+                        h(
+                          'div',
+                          { className: 'pb-drawer-reply-actions' },
+                          h(
+                            'button',
+                            {
+                              type: 'button',
+                              className: 'pb-drawer-submit',
+                              disabled: replyBusy || !replyText.trim() || hostState !== 'ready',
+                              onClick: () => submitAnswer(item),
+                            },
+                            t('submit'),
+                          ),
+                          h(
+                            'button',
+                            {
+                              type: 'button',
+                              className: 'pb-drawer-text-button',
+                              onClick: () => {
+                                setReplyKey(null)
+                                setReplyText('')
+                              },
+                            },
+                            t('cancel'),
+                          ),
+                        ),
+                      )
+                    : null,
+                )
+              }),
+        ),
+        h(
+          'section',
+          { className: 'pb-drawer-section pb-drawer-history' },
+          h(
+            'button',
+            {
+              type: 'button',
+              className: 'pb-drawer-history-toggle',
+              onClick: () => setHistoryOpen((value) => !value),
+            },
+            `${t('history')}${history.length ? ` (${history.length})` : ''}`,
+            h('span', null, historyOpen ? '▾' : '▸'),
+          ),
+          historyOpen
+            ? history.length === 0
+              ? h('p', { className: 'pb-drawer-empty' }, t('historyEmpty'))
+              : history.map((item) => {
+                  const answerKey = `history:${item.key}`
+                  const expanded = expandedAnswers.has(answerKey)
+                  const statusLabel =
+                    item.status === 'answered'
+                      ? t('statusAnswered')
+                      : item.status === 'shelved'
+                        ? t('statusShelved')
+                        : item.status === 'expired'
+                          ? t('statusExpired')
+                          : item.status
+                  return h(
+                    'div',
+                    { key: item.key, className: 'pb-drawer-history-row' },
+                    h('div', { className: 'pb-drawer-history-head' },
+                      h('span', { className: 'pb-drawer-history-question', title: item.question }, item.question),
+                      h('span', { className: 'pb-drawer-history-status' }, statusLabel),
+                    ),
+                    h('div', { className: 'pb-drawer-history-meta' },
+                      h('span', null, item.space),
+                      h('span', null, String(item.at).replace('T', ' ').slice(0, 16)),
+                    ),
+                    h(
+                      'div',
+                      {
+                        className: `pb-drawer-history-answer${expanded ? ' is-expanded' : ''}`,
+                      },
+                      item.answer || '—',
+                    ),
+                    item.answer.length > 80
+                      ? h(
+                          'button',
+                          {
+                            type: 'button',
+                            className: 'pb-drawer-text-button',
+                            onClick: () => toggleSet(setExpandedAnswers, answerKey),
+                          },
+                          expanded ? t('collapse') : t('expand'),
+                        )
+                      : null,
+                  )
+                })
+            : null,
         ),
       )
     }

@@ -9,6 +9,10 @@ import test from 'node:test'
  */
 test('client half registers the sidebar entry, the main page and its dictionaries', async (t) => {
   const source = readFileSync(new URL('../client.js', import.meta.url), 'utf8')
+  assert.match(source, /HOST_INFO_ROUTE/)
+  assert.match(source, /hostOutdated/)
+  assert.match(source, /response\.status === 404 \|\| response\.status === 405/)
+  assert.match(source, /GET only/)
   let registered
   const previousWindow = globalThis.window
   const previousFetch = globalThis.fetch

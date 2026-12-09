@@ -608,3 +608,117 @@ test('personal_bot_ask_project routes a question to the most relevant project se
   assert.equal(noSession.found, false)
   assert.match(noSession.text, /没有可提问/)
 })
+
+test('personal_bot_ask_user records durable questions and gates task closure', async (t) => {
+  const { tools } = await harness(t)
+  const spaceId = await createSpace(tools, 'HITL', '验证提问必须落简报')
+  const first = await call(tools, 'personal_bot_ask_user', {
+    spaceId,
+    question: '要不要现在发布？',
+    sessionId: 'session-1',
+  })
+  assert.ok(first.questionId)
+  assert.equal(first.askedCount, 1)
+  const second = await call(tools, 'personal_bot_ask_user', {
+    spaceId,
+    question: '要不要现在发布？',
+  })
+  assert.equal(second.askedCount, 2)
+  await call(tools, 'personal_bot_ask_user', { spaceId, question: '要不要现在发布？' })
+  await assert.rejects(
+    () => call(tools, 'personal_bot_ask_user', { spaceId, question: '要不要现在发布？' }),
+    /最多|3 次/,
+  )
+  const task = await call(tools, 'personal_bot_task_add', {
+    spaceId,
+    title: '发布',
+    description: '发布',
+    sessionId: 'session-1',
+  })
+  await assert.rejects(
+    () => call(tools, 'personal_bot_task_update', { taskId: task.taskId, status: 'completed' }),
+    /open 待决问题/,
+  )
+  await call(tools, 'personal_bot_question_update', {
+    spaceId,
+    questionId: first.questionId,
+    status: 'answered',
+    answer: '现在发',
+  })
+  const completed = await call(tools, 'personal_bot_task_update', { taskId: task.taskId, status: 'completed' })
+  assert.equal(completed.status, 'completed')
+  const brief = await call(tools, 'personal_bot_space_get', { spaceId })
+  assert.match(brief.text, /answered/)
+  assert.match(brief.text, /最近/)
+})
+
+test('personal_bot_create_session creates a visible workspace session and sends the first task', async (t) => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'personal-bot-create-'))
+  const previous = process.env.DSH_HOME
+  process.env.DSH_HOME = dir
+  const tools = new Map()
+  const createdRequests = []
+  const prompts = []
+  const ctx = {
+    tools: {
+      register(definition) {
+        tools.set(definition.name, definition)
+        return () => tools.delete(definition.name)
+      },
+    },
+    effect(callback) {
+      return callback()
+    },
+    get(name) {
+      if (name === 'workspaceRegistry') {
+        return {
+          list: () => [
+            { workspaceId: 'w-app', title: 'App', path: 'D:\\work\\app', sessionIds: [] },
+          ],
+        }
+      }
+      if (name === 'sessionController') {
+        return {
+          async create(request) {
+            createdRequests.push(request)
+            return { sessionId: 'session-visible-1', agentPreset: request.agentPreset }
+          },
+          async prompt(request) {
+            prompts.push(request)
+            return { accepted: true }
+          },
+        }
+      }
+      return undefined
+    },
+  }
+  apply(ctx, {})
+  t.after(async () => {
+    if (previous === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = previous
+    await fs.rm(dir, { recursive: true, force: true })
+  })
+  const exec = { agent: { session: { id: 'session-origin-1' } } }
+  const result = await call(
+    tools,
+    'personal_bot_create_session',
+    { project: 'D:\\work\\app', task: '修登录页并跑测试' },
+    exec,
+  )
+  assert.equal(result.created, true)
+  assert.equal(result.sessionId, 'session-visible-1')
+  assert.equal(createdRequests[0].workspaceId, 'w-app')
+  assert.equal(createdRequests[0].agentPreset, 'standard')
+  assert.equal(prompts[0].sessionId, 'session-visible-1')
+  assert.match(prompts[0].content[0].text, /修登录页/)
+  await assert.rejects(
+    () =>
+      call(
+        tools,
+        'personal_bot_create_session',
+        { project: 'D:\\work\\app', task: 'x', agentPreset: 'personal-bot' },
+        exec,
+      ),
+    /不要用 personal-bot/,
+  )
+})
