@@ -1,0 +1,1545 @@
+/**
+ * dsh-personal-bot — preset tool half (`dsh-personal-bot/tools`).
+ *
+ * Registers the coordinator memory tools (spaces, tasks, ledger, verification)
+ * on the calling Agent's tool registry, plus the `/personal-bot` overview command.
+ * Every tool renders a bounded Markdown result, because that text is what the
+ * model actually receives back from the tool call.
+ */
+import { randomUUID } from 'node:crypto'
+import { execFileSync } from 'node:child_process'
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { classifyReleaseFailure, releaseConfirmation, validateReleaseConfirmation } from './lib/release.js'
+import {
+  BRIEF_SECTIONS,
+  LEDGER_KINDS,
+  LEDGER_STATUSES,
+  MemoryStore,
+  TASK_STATUSES,
+  VERDICTS,
+  createLedgerEntry,
+  createSpace,
+  createVerification,
+  dataRoot,
+  formatLedgerEntry,
+  formatSpaceDetail,
+  formatSpaceSummary,
+  isExpired,
+  newId,
+  nowIso,
+  requireLedgerEntry,
+  requireSpace,
+  today,
+  verdictLabel,
+} from './lib/store.js'
+import { waitForSessionEnd } from './lib/notifications.js'
+
+export const name = 'personal-bot-tools'
+export const inject = ['tools']
+
+/** Keep in sync with package.json; asserted by the test suite. */
+export const VERSION = '0.1.0'
+
+const releasePlans = new Map()
+
+/* ------------------------------------------------------------------ */
+/* Argument validation                                                 */
+/* ------------------------------------------------------------------ */
+
+function argumentError(field, message) {
+  return new Error(`参数 ${field} ${message}`)
+}
+
+function readText(value, field, { required = false, max = 12000, allowEmpty = false } = {}) {
+  if (value === undefined || value === null) {
+    if (required) throw argumentError(field, '必填')
+    return undefined
+  }
+  if (typeof value !== 'string') throw argumentError(field, '必须是字符串')
+  const trimmed = value.trim()
+  if (!trimmed && !allowEmpty) {
+    if (required) throw argumentError(field, '不能为空')
+    return ''
+  }
+  if (trimmed.length > max) throw argumentError(field, `不能超过 ${max} 字`)
+  return trimmed
+}
+
+function readInteger(value, field, { required = false, min = -Infinity, max = Infinity } = {}) {
+  if (value === undefined || value === null) {
+    if (required) throw argumentError(field, '必填')
+    return undefined
+  }
+  const number = typeof value === 'number' ? value : Number(value)
+  if (!Number.isInteger(number)) throw argumentError(field, '必须是整数')
+  if (number < min || number > max) throw argumentError(field, `必须在 ${min}–${max} 之间`)
+  return number
+}
+
+function readBoolean(value, field) {
+  if (value === undefined || value === null) return undefined
+  if (typeof value !== 'boolean') throw argumentError(field, '必须是布尔值')
+  return value
+}
+
+function readTextList(value, field, { maxItems = 50, itemMax = 2000 } = {}) {
+  if (value === undefined || value === null) return undefined
+  if (!Array.isArray(value)) throw argumentError(field, '必须是字符串数组')
+  if (value.length > maxItems) throw argumentError(field, `最多 ${maxItems} 项`)
+  return value
+    .map((item, index) => {
+      if (typeof item !== 'string') throw argumentError(`${field}[${index}]`, '必须是字符串')
+      const trimmed = item.trim()
+      if (trimmed.length > itemMax) throw argumentError(`${field}[${index}]`, `不能超过 ${itemMax} 字`)
+      return trimmed
+    })
+    .filter((item) => item.length > 0)
+}
+
+function readQuestions(value) {
+  if (value === undefined || value === null) return undefined
+  if (!Array.isArray(value)) throw argumentError('openQuestions', '必须是数组')
+  if (value.length > 30) throw argumentError('openQuestions', '最多 30 项')
+  return value.map((item, index) => {
+    if (typeof item === 'string') {
+      const question = item.trim()
+      if (!question) throw argumentError(`openQuestions[${index}]`, '不能为空')
+      return { question, status: 'open', askedCount: 0 }
+    }
+    if (!item || typeof item !== 'object') throw argumentError(`openQuestions[${index}]`, '必须是对象')
+    const question = readText(item.question, `openQuestions[${index}].question`, { required: true, max: 500 })
+    const status = item.status === undefined ? 'open' : item.status
+    if (!['open', 'answered', 'shelved'].includes(status)) {
+      throw argumentError(`openQuestions[${index}].status`, '必须是 open/answered/shelved')
+    }
+    const askedCount = readInteger(item.askedCount, `openQuestions[${index}].askedCount`, {
+      min: 0,
+      max: 99,
+    })
+    const answer = readText(item.answer, `openQuestions[${index}].answer`, { max: 2000 })
+    return {
+      question,
+      status,
+      askedCount: askedCount ?? 0,
+      ...(answer ? { answer } : {}),
+    }
+  })
+}
+
+function readLogEntries(value, field = 'log') {
+  if (value === undefined || value === null) return undefined
+  if (!Array.isArray(value)) throw argumentError(field, '必须是数组')
+  if (value.length > 100) throw argumentError(field, '最多 100 条')
+  return value.map((item, index) => {
+    if (!item || typeof item !== 'object') throw argumentError(`${field}[${index}]`, '必须是对象')
+    const summary = readText(item.summary, `${field}[${index}].summary`, { required: true, max: 500 })
+    const date = item.date ? readTimestamp(item.date, `${field}[${index}].date`) : today()
+    const reportPath = readText(item.reportPath, `${field}[${index}].reportPath`, { max: 1000 })
+    return { date, summary, ...(reportPath ? { reportPath } : {}) }
+  })
+}
+
+function readDeliverables(value) {
+  if (value === undefined || value === null) return undefined
+  if (!Array.isArray(value)) throw argumentError('deliverables', '必须是数组')
+  return value.map((item, index) => {
+    if (!item || typeof item !== 'object') throw argumentError(`deliverables[${index}]`, '必须是对象')
+    const path = readText(item.path, `deliverables[${index}].path`, { required: true, max: 1000 })
+    const role = item.role === undefined ? 'deliverable' : item.role
+    if (!['deliverable', 'evidence'].includes(role)) {
+      throw argumentError(`deliverables[${index}].role`, '必须是 deliverable 或 evidence')
+    }
+    return { path, role }
+  })
+}
+
+function readKind(value, field, allowed, { required = false } = {}) {
+  if (value === undefined || value === null) {
+    if (required) throw argumentError(field, '必填')
+    return undefined
+  }
+  if (!allowed.includes(value)) throw argumentError(field, `必须是 ${allowed.join('/')} 之一`)
+  return value
+}
+
+function readTimestamp(value, field) {
+  if (value === undefined || value === null) return undefined
+  if (typeof value !== 'string') throw argumentError(field, '必须是日期字符串')
+  const trimmed = value.trim()
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(trimmed) && !Number.isFinite(Date.parse(trimmed))) {
+    throw argumentError(field, '必须是 YYYY-MM-DD 或 ISO 时间')
+  }
+  return trimmed
+}
+
+/* ------------------------------------------------------------------ */
+/* Schema helpers                                                      */
+/* ------------------------------------------------------------------ */
+
+const json = (properties, required = []) => ({
+  type: 'object',
+  properties,
+  required,
+  additionalProperties: false,
+})
+const string = (description, extra = {}) => ({ type: 'string', description, ...extra })
+const integer = (description, extra = {}) => ({ type: 'integer', description, ...extra })
+const boolean = (description) => ({ type: 'boolean', description })
+const arrayOf = (items, description) => ({ type: 'array', description, items })
+
+const OUTPUT = {
+  schema: {
+    type: 'object',
+    properties: { text: { type: 'string' } },
+    required: ['text'],
+    additionalProperties: true,
+  },
+  render: (_args, value) => [{ type: 'text', text: String(value?.text ?? '') }],
+}
+
+/* ------------------------------------------------------------------ */
+/* Tool implementations                                                */
+/* ------------------------------------------------------------------ */
+
+function createTools(store, ctx) {
+  /** Sync every space's hand-edited mirror before a read. */
+  const sortByUpdated = (a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt))
+
+  const tools = []
+  const add = (definition) =>
+    tools.push({
+      name: definition.name,
+      description: definition.description,
+      parameters: definition.parameters,
+      output: OUTPUT,
+      execute: async (args, exec) => definition.run(args ?? {}, exec),
+    })
+
+  const dispatchToSession = async ({ sessionId, text, mode = 'queue', timeoutMinutes = 15, exec }) => {
+    const originSessionId = exec?.agent?.session?.id ?? exec?.agent?.id
+    if (!originSessionId) throw new Error('无法确定发起会话，不能登记完成通知。')
+    const controller = ctx.get?.('sessionController')
+    if (!controller || typeof controller.prompt !== 'function') {
+      throw new Error('当前 DSH 进程没有 sessionController，无法续接已有会话。')
+    }
+    const waiter = waitForSessionEnd(ctx, {
+      targetSessionId: sessionId,
+      originSessionId,
+      timeoutMs: timeoutMinutes * 60_000,
+    })
+    try {
+      const result = await controller.prompt(
+        {
+          requestId: randomUUID(),
+          sessionId,
+          mode,
+          content: [{ type: 'text', text }],
+        },
+        new AbortController().signal,
+      )
+      return {
+        accepted: result?.accepted === true,
+        notification: waiter.installed,
+        timeoutMinutes,
+      }
+    } catch (error) {
+      waiter.cancel()
+      throw new Error(`向会话 ${sessionId} 投递失败：${error?.message ?? error}`)
+    }
+  }
+
+  const runCommand = (command, args, cwd, timeout = 120_000) => {
+    try {
+      const stdout = execFileSync(command, args, {
+        cwd,
+        encoding: 'utf8',
+        timeout,
+        stdio: ['ignore', 'pipe', 'pipe'],
+        windowsHide: true,
+      })
+      return { ok: true, stdout: String(stdout), stderr: '', status: 0 }
+    } catch (error) {
+      return {
+        ok: false,
+        stdout: String(error?.stdout ?? ''),
+        stderr: String(error?.stderr ?? error?.message ?? ''),
+        status: typeof error?.status === 'number' ? error.status : 1,
+      }
+    }
+  }
+  const npmCommand = process.platform === 'win32' ? 'npm.cmd' : 'npm'
+  const findReleasePackage = (input) => {
+    const registry = ctx.get?.('workspaceRegistry')
+    let base = input
+    if (registry?.list) {
+      const matches = resolveProject(registry, input)
+      if (matches.length > 0) base = matches[0].path
+    }
+    const direct = join(base, 'package.json')
+    if (existsSync(direct)) {
+      return {
+        root: base,
+        dir: base,
+        pkg: JSON.parse(readFileSync(direct, 'utf8')),
+      }
+    }
+    for (const group of ['containers', 'packages']) {
+      const parent = join(base, group)
+      if (!existsSync(parent)) continue
+      for (const entry of readdirSync(parent, { withFileTypes: true })) {
+        if (!entry.isDirectory()) continue
+        const dir = join(parent, entry.name)
+        const file = join(dir, 'package.json')
+        if (existsSync(file)) {
+          return { root: base, dir, pkg: JSON.parse(readFileSync(file, 'utf8')) }
+        }
+      }
+    }
+    throw new Error(`项目「${input}」下没有找到 package.json（已查根目录、containers/、packages/）`)
+  }
+  const releasePlanText = (plan) => releaseConfirmation(plan)
+
+  const normalizeProject = (value) =>
+    String(value ?? '')
+      .trim()
+      .replaceAll('\\', '/')
+      .replace(/\/+$/, '')
+      .toLowerCase()
+
+  const resolveProject = (registry, input) => {
+    const needle = normalizeProject(input)
+    const workspaces = registry.list()
+    const exact = workspaces.find(
+      (workspace) => normalizeProject(workspace.path) === needle || normalizeProject(workspace.title) === needle,
+    )
+    if (exact) return [exact]
+    return workspaces.filter(
+      (workspace) =>
+        normalizeProject(workspace.path).endsWith(`/${needle}`) ||
+        normalizeProject(workspace.path).includes(needle) ||
+        normalizeProject(workspace.title).includes(needle),
+    )
+  }
+
+  const listProjectCandidates = async (workspace, question, exclude, originSessionId) => {
+    const query = ctx.get?.('sessionQuery')
+    let records = []
+    try {
+      records = query?.listSessions ? await query.listSessions() : []
+    } catch {
+      records = []
+    }
+    const recordById = new Map(records.map((record) => [record.header.id, record]))
+    const headerById = new Map(records.map((record) => [record.header.id, record.header]))
+    const ids = [...(workspace.sessionIds ?? [])].filter(
+      (id) => id !== originSessionId && !exclude.has(id),
+    )
+    let titleResults = []
+    try {
+      titleResults = query?.readTitleSnapshots ? await query.readTitleSnapshots(ids) : []
+    } catch {
+      titleResults = []
+    }
+    const titleById = new Map(
+      titleResults
+        .filter((result) => result.status === 'fulfilled')
+        .map((result) => [result.sessionId, result.value?.title?.title]),
+    )
+    const liveIds = new Set((ctx.get?.('agents')?.list?.() ?? []).map((agent) => agent.id))
+    const candidates = ids
+      .map((id) => {
+        const header = headerById.get(id)
+        const record = recordById.get(id)
+        if (header?.origin === 'subagent') return undefined
+        const updatedAt =
+          Number(record?.updatedAt ?? header?.updatedAt ?? header?.createdAt ?? 0) || 0
+        return {
+          id,
+          title: titleById.get(id) ?? header?.cwd ?? id,
+          preset: header?.agentPreset ?? '',
+          running: liveIds.has(id),
+          updatedAt,
+        }
+      })
+      .filter(Boolean)
+    const withProjectContext = candidates.filter((candidate) => candidate.preset !== 'personal-bot')
+    const source = withProjectContext.length > 0 ? withProjectContext : candidates
+    source.sort((left, right) => {
+      if (left.running !== right.running) return left.running ? -1 : 1
+      return right.updatedAt - left.updatedAt
+    })
+    return source.slice(0, 5)
+  }
+
+  add({
+    name: 'personal_bot_space_create',
+    description:
+      '建立一个新事项（space）：一件委托工作的容器，含目标、项目目录和固定七节简报。任何任务都必须先归属到某个事项。',
+    parameters: json(
+      {
+        name: string('事项名称，用户能看懂的名词短语'),
+        goal: string('这件事要达成什么结果，写给用户看的完整目标'),
+        projects: arrayOf(string('项目绝对路径'), '关联的工作目录（可多个）'),
+        conventions: arrayOf(string('长期有效的规则，如技术栈、素材路线、红线'), '事项约定（可选）'),
+      },
+      ['name', 'goal'],
+    ),
+    run: async (args) => {
+      const spaceName = readText(args.name, 'name', { required: true, max: 120 })
+      const goal = readText(args.goal, 'goal', { required: true, max: 2000 })
+      const projects = readTextList(args.projects, 'projects', { maxItems: 10, itemMax: 500 }) ?? []
+      const conventions = readTextList(args.conventions, 'conventions', { maxItems: 30, itemMax: 300 }) ?? []
+      const space = await store.mutate(async (state) => {
+        const created = createSpace(spaceName, goal, { projects, conventions })
+        state.spaces[created.id] = created
+        await store.writeBrief(created)
+        return created
+      })
+      return {
+        text: `已建立事项「${space.name}」（${space.id}），修订 ${space.revision}。\n\n${formatSpaceDetail(space)}`,
+        spaceId: space.id,
+        revision: space.revision,
+      }
+    },
+  })
+
+  add({
+    name: 'personal_bot_space_list',
+    description:
+      '列出事项及其最新进展，默认只看活跃事项。开始工作、判断归属、或上下文压缩后恢复状态时先调用它。',
+    parameters: json({
+      includeArchived: boolean('是否包含已归档事项，默认 false'),
+      limit: integer('最多返回几项，1–50，默认 20'),
+    }),
+    run: async (args) => {
+      const includeArchived = readBoolean(args.includeArchived, 'includeArchived') ?? false
+      const limit = readInteger(args.limit, 'limit', { min: 1, max: 50 }) ?? 20
+      const spaces = await store.mutate(async (state) => {
+        const all = Object.values(state.spaces).filter((space) => includeArchived || space.status === 'active')
+        for (const space of all) await store.syncSpaceEdits(space)
+        return all.sort(sortByUpdated).slice(0, limit)
+      })
+      const text = spaces.length
+        ? `事项（${spaces.length}）\n${spaces.map(formatSpaceSummary).join('\n')}`
+        : '还没有事项。用 personal_bot_space_create 建立第一个。'
+      return { text, count: spaces.length, spaces: spaces.map((space) => ({ id: space.id, name: space.name })) }
+    },
+  })
+
+  add({
+    name: 'personal_bot_space_get',
+    description:
+      '读取一个事项的完整七节简报、任务与最近核对记录。写简报前、冲突后、或用户手工改过简报文件后使用。',
+    parameters: json(
+      {
+        spaceId: string('事项 ID，如 sp_1a2b3c4d5e'),
+        taskLimit: integer('最多显示多少条任务，1–200，默认 20；看旧任务时调大'),
+      },
+      ['spaceId'],
+    ),
+    run: async (args) => {
+      const spaceId = readText(args.spaceId, 'spaceId', { required: true, max: 100 })
+      const taskLimit = readInteger(args.taskLimit, 'taskLimit', { min: 1, max: 200 }) ?? 20
+      const space = await store.mutate(async (state) => {
+        const found = requireSpace(state, spaceId)
+        await store.syncSpaceEdits(found)
+        return found
+      })
+      return { text: formatSpaceDetail(space, { taskLimit }), revision: space.revision }
+    },
+  })
+
+  add({
+    name: 'personal_bot_space_update',
+    description:
+      '更新事项简报。必须带当前 revision；冲突时不要盲目重试，先读最新简报合并，再带新版本重写。列表字段是整体替换。派任务、核对通过、用户推翻全局决策、任务关闭时都要刷新简报，且前两节必刷新。',
+    parameters: json(
+      {
+        spaceId: string('事项 ID'),
+        revision: integer('读取简报时拿到的 revision；用于并发控制'),
+        name: string('事项名称（改名时填，整体替换）'),
+        goal: string('事项目标（改写时填，整体替换）'),
+        projects: arrayOf(string('项目绝对路径'), '关联工作目录（整体替换；派发时作为子 Agent 的 cwd）'),
+        progress: string('最新进展：一句话 ≤30 字，写给用户看，禁止会话 ID、路径、内部工具名'),
+        suggestions: arrayOf(
+          string('推进建议，每条 ≤30 字，用户视角动宾短语；最多 2 条'),
+          '推进建议（整体替换；任务运行中且用户无事可做时留空）',
+        ),
+        conventions: arrayOf(string('约定'), '长期有效的规则（整体替换）'),
+        decisions: arrayOf(string('已定事项'), '用户拍板过、影响整个事项的决策（整体替换）'),
+        log: arrayOf(
+          {
+            type: 'object',
+            properties: {
+              date: { type: 'string', description: 'YYYY-MM-DD，默认今天' },
+              summary: { type: 'string', description: '一句结论' },
+              reportPath: { type: 'string', description: '报告位置（可为空）' },
+            },
+            required: ['summary'],
+            additionalProperties: false,
+          },
+          '进展流水（整体替换；合并压缩、过程细节蒸发时用）',
+        ),
+        openQuestions: arrayOf(
+          {
+            type: 'object',
+            properties: {
+              question: { type: 'string', description: '问题原文' },
+              status: { type: 'string', enum: ['open', 'answered', 'shelved'] },
+              askedCount: { type: 'integer', description: '已问过几次' },
+              answer: { type: 'string', description: '用户答复（已答时填）' },
+            },
+            required: ['question'],
+            additionalProperties: false,
+          },
+          '待定问题（整体替换）；每条标注问过几次',
+        ),
+        nextSteps: arrayOf(string('尚未派发的步骤'), '下一步（整体替换）'),
+        appendLog: {
+          type: 'object',
+          properties: {
+            date: { type: 'string', description: 'YYYY-MM-DD，默认今天' },
+            summary: { type: 'string', description: '一句结论' },
+            reportPath: { type: 'string', description: '报告位置（可为空）' },
+          },
+          required: ['summary'],
+          additionalProperties: false,
+        },
+        status: string('active 或 archived', { enum: ['active', 'archived'] }),
+      },
+      ['spaceId', 'revision'],
+    ),
+    run: async (args) => {
+      const spaceId = readText(args.spaceId, 'spaceId', { required: true, max: 100 })
+      const revision = readInteger(args.revision, 'revision', { required: true, min: 0 })
+      const name = readText(args.name, 'name', { max: 120 })
+      const goal = readText(args.goal, 'goal', { max: 2000 })
+      const projects = readTextList(args.projects, 'projects', { maxItems: 10, itemMax: 500 })
+      const progress = readText(args.progress, 'progress', { max: 30, allowEmpty: true })
+      const suggestions = readTextList(args.suggestions, 'suggestions', { maxItems: 2, itemMax: 120 })
+      const conventions = readTextList(args.conventions, 'conventions', { maxItems: 50, itemMax: 500 })
+      const decisions = readTextList(args.decisions, 'decisions', { maxItems: 50, itemMax: 500 })
+      const log = readLogEntries(args.log)
+      const openQuestions = readQuestions(args.openQuestions)
+      const nextSteps = readTextList(args.nextSteps, 'nextSteps', { maxItems: 50, itemMax: 500 })
+      const status = readText(args.status, 'status', { max: 20 })
+      if (status !== undefined && !['active', 'archived'].includes(status)) {
+        throw argumentError('status', '必须是 active 或 archived')
+      }
+      if (name !== undefined && !name) throw argumentError('name', '不能为空')
+      if (goal !== undefined && !goal) throw argumentError('goal', '不能为空')
+      let appendLog
+      if (args.appendLog !== undefined) {
+        if (!args.appendLog || typeof args.appendLog !== 'object') throw argumentError('appendLog', '必须是对象')
+        const summary = readText(args.appendLog.summary, 'appendLog.summary', { required: true, max: 500 })
+        const date = args.appendLog.date ? readTimestamp(args.appendLog.date, 'appendLog.date') : today()
+        appendLog = {
+          date,
+          summary,
+          ...(readText(args.appendLog.reportPath, 'appendLog.reportPath', { max: 1000 })
+            ? { reportPath: readText(args.appendLog.reportPath, 'appendLog.reportPath', { max: 1000 }) }
+            : {}),
+        }
+      }
+
+      const outcome = await store.mutate(async (state) => {
+        const space = requireSpace(state, spaceId)
+        await store.syncSpaceEdits(space)
+        if (space.revision !== revision) return { conflict: true, space }
+        if (name !== undefined) space.name = name
+        if (goal !== undefined) space.goal = goal
+        if (projects !== undefined) space.projects = projects
+        if (progress !== undefined) space.brief.progress = progress
+        if (suggestions !== undefined) space.brief.suggestions = suggestions
+        if (conventions !== undefined) space.brief.conventions = conventions
+        if (decisions !== undefined) space.brief.decisions = decisions
+        if (log !== undefined) space.brief.log = log
+        if (openQuestions !== undefined) space.brief.openQuestions = openQuestions
+        if (nextSteps !== undefined) space.brief.nextSteps = nextSteps
+        if (appendLog) space.brief.log = [...space.brief.log, appendLog]
+        if (status !== undefined) space.status = status
+        space.revision += 1
+        space.updatedAt = nowIso()
+        await store.writeBrief(space)
+        return { conflict: false, space }
+      })
+
+      if (outcome.conflict) {
+        return {
+          text: `版本冲突：简报当前修订 ${outcome.space.revision}，你提交的是 ${revision}。简报可能被用户手工改过或由另一个会话更新。请以下面最新版为准合并改动，再带 revision=${outcome.space.revision} 重写。\n\n${formatSpaceDetail(outcome.space)}`,
+          conflict: true,
+          revision: outcome.space.revision,
+        }
+      }
+      return {
+        text: `已更新事项「${outcome.space.name}」，修订 ${revision} → ${outcome.space.revision}。`,
+        revision: outcome.space.revision,
+        conflict: false,
+      }
+    },
+  })
+
+  add({
+    name: 'personal_bot_task_add',
+    description:
+      '把一次派发记录到事项下。标题用 2–6 词名词短语；描述是子 Agent 唯一的需求来源，必须自包含。派发成功后立即记录。',
+    parameters: json(
+      {
+        spaceId: string('所属事项 ID'),
+        title: string('任务标题：2–6 词名词短语，不含进度或句子'),
+        description: string('自包含任务描述：做什么、为什么、谁用结果、已有决策、材料位置、完成标准'),
+        doneWhen: arrayOf(string('用户能看见并可验证的结果'), '完成标准'),
+        agentName: string('子 Agent 的激活名（subagent 工具返回的 name），用于 send_message 续派与接管'),
+        sessionId: string('子 Agent 会话 ID；只有确实拿到时才填'),
+        userWords: string('用户原话里的目标/约束/验收标准，接管与核对时对照用'),
+        status: string('状态', { enum: TASK_STATUSES }),
+      },
+      ['spaceId', 'title', 'description'],
+    ),
+    run: async (args) => {
+      const spaceId = readText(args.spaceId, 'spaceId', { required: true, max: 100 })
+      const title = readText(args.title, 'title', { required: true, max: 120 })
+      const description = readText(args.description, 'description', { required: true, max: 12000 })
+      const doneWhen = readTextList(args.doneWhen, 'doneWhen') ?? []
+      const agentName = readText(args.agentName, 'agentName', { max: 200 })
+      const sessionId = readText(args.sessionId, 'sessionId', { max: 200 })
+      const userWords = readText(args.userWords, 'userWords', { max: 4000 })
+      const status = readKind(args.status, 'status', TASK_STATUSES) ?? 'queued'
+      const task = await store.mutate(async (state) => {
+        const space = requireSpace(state, spaceId)
+        const at = nowIso()
+        const created = {
+          id: newId('tk'),
+          title,
+          description,
+          doneWhen,
+          status,
+          ...(agentName ? { agentName } : {}),
+          ...(sessionId ? { sessionId } : {}),
+          ...(userWords ? { userWords } : {}),
+          createdAt: at,
+          updatedAt: at,
+        }
+        space.tasks.push(created)
+        space.updatedAt = at
+        return { task: created, space }
+      })
+      return {
+        text: `已记录任务「${task.task.title}」（${task.task.id}）到事项「${task.space.name}」，状态 ${task.task.status}。`,
+        taskId: task.task.id,
+      }
+    },
+  })
+
+  add({
+    name: 'personal_bot_task_update',
+    description:
+      '更新任务状态或回传内容。续派一律发回原任务，不要为追加需求新开任务；只有原任务不可续、与原工作无关、或会话过长时才接管开新任务。',
+    parameters: json(
+      {
+        taskId: string('任务 ID，如 tk_1a2b3c4d5e'),
+        status: string('新状态', { enum: TASK_STATUSES }),
+        agentName: string('子 Agent 激活名（续派或接管后更新）'),
+        sessionId: string('子 Agent 会话 ID'),
+        title: string('任务标题（需要改名时填）'),
+        description: string('任务描述（追加需求或接管时更新）'),
+        doneWhen: arrayOf(string('用户能看见并可验证的结果'), '完成标准（整体替换）'),
+        report: string('任务回传结论（长文可截断，完整内容留在任务会话）'),
+        note: string('补充备注'),
+      },
+      ['taskId'],
+    ),
+    run: async (args) => {
+      const taskId = readText(args.taskId, 'taskId', { required: true, max: 100 })
+      const status = readKind(args.status, 'status', TASK_STATUSES)
+      const agentName = readText(args.agentName, 'agentName', { max: 200 })
+      const sessionId = readText(args.sessionId, 'sessionId', { max: 200 })
+      const title = readText(args.title, 'title', { max: 120 })
+      const description = readText(args.description, 'description', { max: 12000 })
+      const doneWhen = readTextList(args.doneWhen, 'doneWhen')
+      const report = readText(args.report, 'report', { max: 4000 })
+      const note = readText(args.note, 'note', { max: 2000 })
+      const found = await store.mutate(async (state) => {
+        for (const space of Object.values(state.spaces)) {
+          const task = space.tasks.find((item) => item.id === taskId)
+          if (!task) continue
+          if (status !== undefined) task.status = status
+          if (agentName !== undefined && agentName) task.agentName = agentName
+          if (sessionId !== undefined && sessionId) task.sessionId = sessionId
+          if (title !== undefined && title) task.title = title
+          if (description !== undefined && description) task.description = description
+          if (doneWhen !== undefined) task.doneWhen = doneWhen
+          if (report !== undefined) task.report = report
+          if (note !== undefined) task.note = note
+          task.updatedAt = nowIso()
+          space.updatedAt = task.updatedAt
+          return { task, space }
+        }
+        throw new Error(`找不到任务 ${taskId}。先用 personal_bot_space_get 查看事项下的任务。`)
+      })
+      return {
+        text: `已更新任务「${found.task.title}」（${found.task.id}）：${found.task.status}。事项「${found.space.name}」。`,
+        taskId,
+        status: found.task.status,
+      }
+    },
+  })
+
+  add({
+    name: 'personal_bot_ledger_add',
+    description:
+      '向跨事项账本追加一条长期记忆。四类：correction 纠正（必须写 replaces 旧做法）、constraint 约束、open_question 待答问题、context_gap 待写决定。规则变更用 personal_bot_ledger_update 改写原条目，不要新增平行条目。',
+    parameters: json(
+      {
+        kind: string('条目类型', { enum: ['correction', 'constraint', 'open_question', 'context_gap'] }),
+        text: string('现行规则 / 问题原文 / 待写决定'),
+        replaces: string('被否定的旧做法（correction 必填）'),
+        scope: string('适用范围：事项 ID、项目路径或 all'),
+        expiresAt: string('过期时间 YYYY-MM-DD 或 ISO（限时约束）'),
+        note: string('备注；open_question 可记问了什么'),
+        askedCount: integer('open_question 已追问次数，默认 0'),
+      },
+      ['kind', 'text'],
+    ),
+    run: async (args) => {
+      const kind = readKind(args.kind, 'kind', LEDGER_KINDS, { required: true })
+      const text = readText(args.text, 'text', { required: true, max: 4000 })
+      const replaces = readText(args.replaces, 'replaces', { max: 2000 })
+      const scope = readText(args.scope, 'scope', { max: 500 })
+      const expiresAt = readTimestamp(args.expiresAt, 'expiresAt')
+      const note = readText(args.note, 'note', { max: 2000 })
+      const askedCount = readInteger(args.askedCount, 'askedCount', { min: 0, max: 99 })
+      if (expiresAt !== undefined && kind !== 'constraint') {
+        throw argumentError('expiresAt', '只用于 constraint（限时约束）')
+      }
+      const entry = await store.mutate(async (state) => {
+        const created = createLedgerEntry({ kind, text, replaces, scope, expiresAt, note, askedCount })
+        state.ledger.push(created)
+        return created
+      })
+      return { text: `已记入账本：\n${formatLedgerEntry(entry)}`, entryId: entry.id }
+    },
+  })
+
+  add({
+    name: 'personal_bot_ledger_list',
+    description:
+      '查看账本。默认只列现行（active）条目；待答问题、约束、纠正按更新排序。上下文压缩后、数小时空档后、或开始新一轮前先读账本。',
+    parameters: json({
+      kind: string('只看某一类', { enum: ['correction', 'constraint', 'open_question', 'context_gap'] }),
+      status: string('只看某一状态', { enum: LEDGER_STATUSES }),
+      includeClosed: boolean('是否包含 7 天内关闭的条目，默认 false'),
+      includeExpired: boolean('是否包含已过期的约束，默认 false'),
+      limit: integer('最多返回几条，1–100，默认 40'),
+    }),
+    run: async (args) => {
+      const kind = readKind(args.kind, 'kind', LEDGER_KINDS)
+      const status = readKind(args.status, 'status', LEDGER_STATUSES)
+      const includeClosed = readBoolean(args.includeClosed, 'includeClosed') ?? false
+      const includeExpired = readBoolean(args.includeExpired, 'includeExpired') ?? false
+      const limit = readInteger(args.limit, 'limit', { min: 1, max: 100 }) ?? 40
+      const state = await store.read()
+      const sevenDaysAgo = Date.now() - 7 * 24 * 60 * 60 * 1000
+      const ledger = state.ledger
+        .filter((entry) => (kind ? entry.kind === kind : true))
+        .filter((entry) => (status ? entry.status === status : includeClosed || entry.status === 'active'))
+        .filter((entry) => includeExpired || entry.kind !== 'constraint' || !isExpired(entry))
+        .filter((entry) => {
+          if (entry.status === 'active' || status) return true
+          const closed = Date.parse(entry.closedAt ?? entry.updatedAt ?? '')
+          return !Number.isFinite(closed) || closed >= sevenDaysAgo
+        })
+        .sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)))
+        .slice(0, limit)
+      if (!ledger.length) {
+        return { text: '账本里没有符合条件的条目。' }
+      }
+      const groups = new Map()
+      for (const entry of ledger) {
+        if (!groups.has(entry.kind)) groups.set(entry.kind, [])
+        groups.get(entry.kind).push(entry)
+      }
+      const text = [...groups.entries()]
+        .map(([entryKind, entries]) => `## ${entryKind}（${entries.length}）\n${entries.map(formatLedgerEntry).join('\n')}`)
+        .join('\n\n')
+      return { text, entries: ledger.map((entry) => ({ id: entry.id, kind: entry.kind, status: entry.status })) }
+    },
+  })
+
+  add({
+    name: 'personal_bot_ledger_update',
+    description:
+      '改写一条账本条目（用于规则变更：写完整现行规则含例外）。整条失效请用 personal_bot_ledger_close。',
+    parameters: json(
+      {
+        entryId: string('账本条目 ID，如 lg_1a2b3c4d5e'),
+        text: string('新的完整表述'),
+        replaces: string('被否定的旧做法'),
+        scope: string('适用范围'),
+        note: string('备注'),
+        askedCount: integer('open_question 已追问次数'),
+        expiresAt: string('过期时间 YYYY-MM-DD 或 ISO'),
+        status: string('active 或 shelved', { enum: ['active', 'shelved'] }),
+      },
+      ['entryId'],
+    ),
+    run: async (args) => {
+      const entryId = readText(args.entryId, 'entryId', { required: true, max: 100 })
+      const text = readText(args.text, 'text', { max: 4000 })
+      const replaces = readText(args.replaces, 'replaces', { max: 2000 })
+      const scope = readText(args.scope, 'scope', { max: 500 })
+      const note = readText(args.note, 'note', { max: 2000 })
+      const askedCount = readInteger(args.askedCount, 'askedCount', { min: 0, max: 99 })
+      const expiresAt = readTimestamp(args.expiresAt, 'expiresAt')
+      const status = readKind(args.status, 'status', ['active', 'shelved'])
+      const entry = await store.mutate(async (state) => {
+        const found = requireLedgerEntry(state, entryId)
+        const nextReplaces = replaces !== undefined ? replaces : found.replaces
+        const nextExpires = expiresAt !== undefined ? expiresAt : found.expiresAt
+        if (found.kind === 'correction' && !nextReplaces) {
+          throw new Error('correction 条目必须保留 replaces（被否定的旧做法）；要整条失效请用 personal_bot_ledger_close。')
+        }
+        if (nextExpires !== undefined && nextExpires !== '' && found.kind !== 'constraint') {
+          throw new Error('expiresAt 只用于 constraint（限时约束）。')
+        }
+        if (text !== undefined) found.text = text
+        if (replaces !== undefined) found.replaces = replaces
+        if (scope !== undefined) found.scope = scope
+        if (note !== undefined) found.note = note
+        if (askedCount !== undefined) found.askedCount = askedCount
+        if (expiresAt !== undefined) found.expiresAt = expiresAt
+        if (status !== undefined) found.status = status
+        found.updatedAt = nowIso()
+        return found
+      })
+      return { text: `已更新账本条目：\n${formatLedgerEntry(entry)}`, entryId: entry.id }
+    },
+  })
+
+  add({
+    name: 'personal_bot_ledger_close',
+    description:
+      '关闭一条账本条目并写原因（条目保留 7 天可查）。待答问题关闭时把用户答案写进 answer；用户说搁置也在这里记原因。',
+    parameters: json(
+      {
+        entryId: string('账本条目 ID'),
+        reason: string('关闭原因：已答 / 已搁置 / 已被新规则取代 / 不再适用'),
+        answer: string('用户答复（待答问题关闭时填）'),
+      },
+      ['entryId', 'reason'],
+    ),
+    run: async (args) => {
+      const entryId = readText(args.entryId, 'entryId', { required: true, max: 100 })
+      const reason = readText(args.reason, 'reason', { required: true, max: 2000 })
+      const answer = readText(args.answer, 'answer', { max: 4000 })
+      const entry = await store.mutate(async (state) => {
+        const found = requireLedgerEntry(state, entryId)
+        found.status = 'done'
+        found.closeReason = reason
+        if (answer !== undefined && answer) {
+          found.note = [found.note, `用户答复：${answer}`].filter(Boolean).join('；')
+        }
+        found.closedAt = nowIso()
+        found.updatedAt = found.closedAt
+        return found
+      })
+      return { text: `已关闭账本条目 ${entry.id}：${reason}`, entryId: entry.id }
+    },
+  })
+
+  add({
+    name: 'personal_bot_verify_record',
+    description:
+      '记录一次独立核对的结论。verdict 四档：pass 通过 / pass_with_issues 通过但有遗留 / rework 发回返工 / unverified 未验证。核对对象是用户实际会看到和用到的东西，不是“文件存在”。',
+    parameters: json(
+      {
+        spaceId: string('事项 ID'),
+        taskId: string('被核对的任务 ID'),
+        sessionId: string('任务会话 ID'),
+        verdict: string('结论', { enum: ['pass', 'pass_with_issues', 'rework', 'unverified'] }),
+        evidence: arrayOf(string('证据要点：读了什么、跑了什么、看到什么'), '核对证据'),
+        outstandingIssues: arrayOf(string('不影响使用的剩余问题'), '遗留问题'),
+        deliverables: arrayOf(
+          {
+            type: 'object',
+            properties: {
+              path: { type: 'string' },
+              role: { type: 'string', enum: ['deliverable', 'evidence'] },
+            },
+            required: ['path'],
+            additionalProperties: false,
+          },
+          '交付物与环境证据',
+        ),
+      },
+      ['spaceId', 'verdict'],
+    ),
+    run: async (args) => {
+      const spaceId = readText(args.spaceId, 'spaceId', { required: true, max: 100 })
+      const taskId = readText(args.taskId, 'taskId', { max: 100 })
+      const sessionId = readText(args.sessionId, 'sessionId', { max: 200 })
+      const verdict = readKind(args.verdict, 'verdict', VERDICTS, { required: true })
+      const evidence = readTextList(args.evidence, 'evidence', { maxItems: 30, itemMax: 1000 }) ?? []
+      const outstandingIssues = readTextList(args.outstandingIssues, 'outstandingIssues', { maxItems: 30, itemMax: 1000 }) ?? []
+      const deliverables = readDeliverables(args.deliverables) ?? []
+      if (verdict !== 'unverified' && evidence.length === 0) {
+        throw new Error('核对结论必须有证据：在 evidence 里写清读了什么、跑了什么、看到什么；确实核不动就用 verdict=unverified。')
+      }
+      if (verdict === 'rework' && outstandingIssues.length === 0) {
+        throw new Error('返工必须说明差距：在 outstandingIssues 里写清缺失/错误/不可用的点。')
+      }
+      const result = await store.mutate(async (state) => {
+        const space = requireSpace(state, spaceId)
+        const record = createVerification({ verdict, taskId, sessionId, evidence, outstandingIssues, deliverables })
+        space.verifications.push(record)
+        if (space.verifications.length > 100) space.verifications = space.verifications.slice(-100)
+        const task = taskId ? space.tasks.find((item) => item.id === taskId) : undefined
+        if (task) {
+          if (!['canceled', 'closed_takeover'].includes(task.status)) {
+            if (verdict === 'pass' || verdict === 'pass_with_issues') task.status = 'closed_verified'
+            else if (verdict === 'rework') task.status = 'running'
+          }
+          task.verifiedAt = record.at
+          task.updatedAt = record.at
+        }
+        space.updatedAt = record.at
+        return { record, space, task }
+      })
+      const lines = [`已记录核对：${verdictLabel(verdict)} · 事项「${result.space.name}」`]
+      if (result.task) lines.push(`任务：${result.task.title}（${result.task.id}）→ ${result.task.status}`)
+      if (evidence.length) lines.push(`证据：${evidence.join('；')}`)
+      if (outstandingIssues.length) lines.push(`遗留：${outstandingIssues.join('；')}`)
+      if (deliverables.length) lines.push(`交付物：${deliverables.map((item) => `${item.path}（${item.role}）`).join('；')}`)
+      return { text: lines.join('\n'), verificationId: result.record.id, verdict }
+    },
+  })
+
+  add({
+    name: 'personal_bot_verify_amend',
+    description:
+      '修正一条已有核对记录：结论改了、证据补了、或交付物角色标错时用。不要删除重记，保留核对历史。',
+    parameters: json(
+      {
+        verificationId: string('核对记录 ID，如 vr_1a2b3c4d5e'),
+        verdict: string('新的结论', { enum: VERDICTS }),
+        evidence: arrayOf(string('证据要点'), '核对证据（整体替换）'),
+        outstandingIssues: arrayOf(string('不影响使用的剩余问题'), '遗留问题（整体替换）'),
+        deliverables: arrayOf(
+          {
+            type: 'object',
+            properties: {
+              path: { type: 'string' },
+              role: { type: 'string', enum: ['deliverable', 'evidence'] },
+            },
+            required: ['path'],
+            additionalProperties: false,
+          },
+          '交付物与环境证据（整体替换）',
+        ),
+      },
+      ['verificationId'],
+    ),
+    run: async (args) => {
+      const verificationId = readText(args.verificationId, 'verificationId', { required: true, max: 100 })
+      const verdict = readKind(args.verdict, 'verdict', VERDICTS)
+      const evidence = readTextList(args.evidence, 'evidence', { maxItems: 30, itemMax: 1000 })
+      const outstandingIssues = readTextList(args.outstandingIssues, 'outstandingIssues', { maxItems: 30, itemMax: 1000 })
+      const deliverables = readDeliverables(args.deliverables)
+      const result = await store.mutate(async (state) => {
+        for (const space of Object.values(state.spaces)) {
+          const record = space.verifications.find((item) => item.id === verificationId)
+          if (!record) continue
+          const nextVerdict = verdict ?? record.verdict
+          const nextEvidence = evidence ?? record.evidence
+          if (nextVerdict !== 'unverified' && nextEvidence.length === 0) {
+            throw new Error('核对结论必须有证据：在 evidence 里写清读了什么、跑了什么、看到什么；确实核不动就用 verdict=unverified。')
+          }
+          if (verdict !== undefined) record.verdict = verdict
+          if (evidence !== undefined) record.evidence = evidence
+          if (outstandingIssues !== undefined) record.outstandingIssues = outstandingIssues
+          if (deliverables !== undefined) record.deliverables = deliverables
+          record.amendedAt = nowIso()
+          space.updatedAt = record.amendedAt
+          return { record, space }
+        }
+        throw new Error(`找不到核对记录 ${verificationId}。先用 personal_bot_verify_list 查看。`)
+      })
+      return {
+        text: `已修正核对 ${result.record.id}：${verdictLabel(result.record.verdict)} · 事项「${result.space.name}」`,
+        verificationId: result.record.id,
+        verdict: result.record.verdict,
+      }
+    },
+  })
+
+  add({
+    name: 'personal_bot_verify_list',
+    description: '查看一个事项的最近核对记录，确认哪些任务已核对、哪些还缺证据。',
+    parameters: json(
+      {
+        spaceId: string('事项 ID'),
+        limit: integer('最多返回几条，1–20，默认 8'),
+      },
+      ['spaceId'],
+    ),
+    run: async (args) => {
+      const spaceId = readText(args.spaceId, 'spaceId', { required: true, max: 100 })
+      const limit = readInteger(args.limit, 'limit', { min: 1, max: 20 }) ?? 8
+      const space = await store.mutate(async (state) => {
+        const found = requireSpace(state, spaceId)
+        await store.syncSpaceEdits(found)
+        return found
+      })
+      const records = space.verifications.slice(-limit).reverse()
+      if (!records.length) return { text: `事项「${space.name}」还没有核对记录。` }
+      const lines = records.map((record) => {
+        const task = record.taskId ? space.tasks.find((item) => item.id === record.taskId) : undefined
+        const head = `- ${verdictLabel(record.verdict)} · ${record.at} · ${record.id}${task ? ` · ${task.title}（${task.id}）` : ''}`
+        const tail = []
+        if (record.evidence?.length) tail.push(`  证据：${record.evidence.join('；')}`)
+        if (record.outstandingIssues?.length) tail.push(`  遗留：${record.outstandingIssues.join('；')}`)
+        if (record.deliverables?.length) {
+          tail.push(`  交付物：${record.deliverables.map((item) => `${item.path}（${item.role}）`).join('；')}`)
+        }
+        return [head, ...tail].join('\n')
+      })
+      return { text: `## ${space.name} 最近核对（${records.length}）\n${lines.join('\n')}`, count: records.length }
+    },
+  })
+
+  add({
+    name: 'personal_bot_session_send',
+    description:
+      '向已经存在的 DSH 会话投递一段消息，让它接着工作；不会新建会话。sessionId 从 personal_bot_dsh_inventory 的会话列表获取。默认 queue（追加到当前轮之后）；目标空闲则立即开始。目标这一轮结束后会自动把最终结论通知回本对话；回执是内部消息（source kind personal-bot/notification），用户聊天界面不显示，只有协调者的正式回复可见；正常完成、失败、超时仍在运行都会通知，超时通知不代表成功。',
+    parameters: json(
+      {
+        sessionId: string('目标会话 ID（personal_bot_dsh_inventory 列出）'),
+        text: string('要投递的消息正文，作为用户消息追加到目标会话'),
+        mode: string('投递方式：queue 追加（默认）或 steer 打断当前轮', { enum: ['queue', 'steer'] }),
+        timeoutMinutes: integer('多久没结束就发“仍在运行”通知，默认 15，范围 1–240', {
+          minimum: 1,
+          maximum: 240,
+        }),
+      },
+      ['sessionId', 'text'],
+    ),
+    run: async (args, exec) => {
+      const sessionId = readText(args.sessionId, 'sessionId', { required: true, max: 200 })
+      const text = readText(args.text, 'text', { required: true, max: 12000 })
+      const mode = readKind(args.mode, 'mode', ['queue', 'steer']) ?? 'queue'
+      const timeoutMinutes = readInteger(args.timeoutMinutes, 'timeoutMinutes', { min: 1, max: 240 }) ?? 15
+      const outcome = await dispatchToSession({
+        sessionId,
+        text,
+        mode,
+        timeoutMinutes,
+        exec,
+      })
+      return {
+        text: outcome.notification
+          ? `已向会话 ${sessionId} 投递消息（${mode}），目标会话会继续执行。\n\n目标这一轮结束后，本对话会自动收到通知：正常完成带最终结论，失败带原因，超过 ${timeoutMinutes} 分钟未结束会先收到“仍在运行”。不需要轮询。`
+          : `已向会话 ${sessionId} 投递消息（${mode}），目标会话会继续执行。\n\n注意：当前进程没有安装跨会话通知监听，本次不会自动回传结果；请用 personal_bot_dsh_inventory 查看状态。`,
+        sessionId,
+        mode,
+        accepted: outcome.accepted,
+        notification: outcome.notification,
+      }
+    },
+  })
+
+  add({
+    name: 'personal_bot_ask_project',
+    description:
+      '按项目路径或名称定位最可能掌握上下文的已有会话，把用户的问题投给它；协调者只负责路由、转达和判断，不自己扫项目文件回答进展。工具返回选中的会话和备选会话；目标回答后以内部回执回到本对话，用户界面不显示回执。若目标说不知道、回答为空或超时，用 excludeSessionIds 再问下一条，或明确告诉用户无人能答。',
+    parameters: json(
+      {
+        project: string('项目路径或工作区名称，例如 D:\\work\\app 或 game-project'),
+        question: string('要问该项目会话的问题，原样转达用户关心的内容'),
+        excludeSessionIds: arrayOf(
+          string('已经问过且无法回答的会话 ID'),
+          '排除这些会话，换下一条候选择',
+        ),
+        timeoutMinutes: integer('等待目标回答的超时，默认 15，范围 1–240', {
+          minimum: 1,
+          maximum: 240,
+        }),
+      },
+      ['project', 'question'],
+    ),
+    run: async (args, exec) => {
+      const project = readText(args.project, 'project', { required: true, max: 500 })
+      const question = readText(args.question, 'question', { required: true, max: 4000 })
+      const excluded = new Set(readTextList(args.excludeSessionIds, 'excludeSessionIds', { maxItems: 20 }) ?? [])
+      const timeoutMinutes = readInteger(args.timeoutMinutes, 'timeoutMinutes', { min: 1, max: 240 }) ?? 15
+      const registry = ctx.get?.('workspaceRegistry')
+      if (!registry || typeof registry.list !== 'function') {
+        throw new Error('当前 DSH 进程没有 workspaceRegistry，无法按项目定位会话。')
+      }
+      const matches = resolveProject(registry, project)
+      if (matches.length === 0) {
+        return {
+          text: `没有找到项目「${project}」。当前可用项目：${registry
+            .list()
+            .map((workspace) => workspace.title)
+            .join('、')}。请给出更准确的路径或名称。`,
+          found: false,
+        }
+      }
+      const workspace = matches[0]
+      const candidates = await listProjectCandidates(
+        workspace,
+        question,
+        excluded,
+        exec?.agent?.session?.id ?? exec?.agent?.id,
+      )
+      if (candidates.length === 0) {
+        return {
+          text: `项目「${workspace.title}」（${workspace.path}）下没有可提问的已有会话；我不能替它回答进展，请让用户指定一条会话或先在该项目开一个会话。`,
+          found: false,
+          workspace: workspace.title,
+        }
+      }
+      const target = candidates[0]
+      const prompt = `用户想了解「${workspace.title}」的进展，问：${question}\n\n请只根据你手头已有的项目上下文回答；如果不知道，请直接说“不知道”，不要编造，也不要执行与回答无关的写操作。`
+      const outcome = await dispatchToSession({
+        sessionId: target.id,
+        text: prompt,
+        mode: 'queue',
+        timeoutMinutes,
+        exec,
+      })
+      const alternatives = candidates
+        .slice(1)
+        .map((candidate) => `${candidate.title}（${candidate.id}${candidate.running ? '，运行中' : ''}）`)
+        .join('、')
+      return {
+        text: [
+          `已定位项目「${workspace.title}」（${workspace.path}），选择最相关的会话「${target.title}」（${target.id}${target.running ? '，运行中' : ''}）。`,
+          `已把问题投递给它；它回答后内部回执会自动回到本对话，我再向用户汇报。`,
+          alternatives ? `备选会话：${alternatives}` : '',
+          outcome.notification ? '' : '注意：当前进程没有启用跨会话通知监听，本次不会自动回传。',
+        ]
+          .filter(Boolean)
+          .join('\n'),
+        found: true,
+        workspace: workspace.title,
+        sessionId: target.id,
+        title: target.title,
+        accepted: outcome.accepted,
+        notification: outcome.notification,
+        alternatives: candidates.slice(1),
+      }
+    },
+  })
+
+  add({
+    name: 'personal_bot_release_check',
+    description:
+      '发布前只读检查：定位项目包，读取 package name/version/CHANGELOG，检查 npm registry、npm 登录（npm whoami）、包名/版本是否已被占用、git 工作区/上游/标签/远端。不登录、不发布、不修改任何文件。返回明确的下一步和确认串；任何 tag/push/publish/release 都必须用户当下确认。',
+    parameters: json({
+      project: string('项目路径或工作区名称，例如 D:\\Workspace\\dsh-projdict-wp'),
+    }, ['project']),
+    run: async (args) => {
+      const project = readText(args.project, 'project', { required: true, max: 1000 })
+      const found = findReleasePackage(project)
+      const name = String(found.pkg.name ?? '')
+      const version = String(found.pkg.version ?? '')
+      if (!name || !version) throw new Error(`package.json 缺少 name 或 version：${join(found.dir, 'package.json')}`)
+      const registryResult = runCommand(npmCommand, ['config', 'get', 'registry'], found.dir)
+      const registry = registryResult.stdout.trim() || 'https://registry.npmjs.org/'
+      const who = runCommand(npmCommand, ['whoami'], found.dir, 30_000)
+      const view = runCommand(npmCommand, ['view', name, 'version'], found.dir, 30_000)
+      const versionView = runCommand(npmCommand, ['view', `${name}@${version}`, 'version'], found.dir, 30_000)
+      const nameAvailable = !view.ok && /E404|404/i.test(`${view.stdout}\n${view.stderr}`)
+      const versionAvailable = !versionView.ok && /E404|404/i.test(`${versionView.stdout}\n${versionView.stderr}`)
+      const gitStatus = runCommand('git', ['status', '--porcelain'], found.dir)
+      const ahead = runCommand('git', ['rev-list', '--count', '@{u}..'], found.dir)
+      const behind = runCommand('git', ['rev-list', '--count', '..@{u}'], found.dir)
+      const tags = runCommand('git', ['tag', '--list'], found.dir)
+      const remote = runCommand('git', ['remote', 'get-url', 'origin'], found.dir)
+      const changelog =
+        [join(found.dir, 'CHANGELOG.md'), join(found.root, 'CHANGELOG.md')].find((file) => existsSync(file)) ?? null
+      const clean = gitStatus.ok && gitStatus.stdout.trim() === ''
+      const loggedIn = who.ok
+      const registryIsNpm = registry.replace(/\/+$/, '') === 'https://registry.npmjs.org'
+      const repo = String(found.pkg.repository?.url ?? remote.stdout.trim() ?? '')
+      const planToken = randomUUID()
+      const plan = {
+        token: planToken,
+        dir: found.dir,
+        name,
+        version,
+        registry: registry.replace(/\/+$/, ''),
+        repo,
+        createdAt: Date.now(),
+        expiresAt: Date.now() + 20 * 60_000,
+      }
+      releasePlans.set(planToken, plan)
+      const next = []
+      if (!loggedIn) {
+        next.push('npm 未登录。请在终端执行 `npm login`，或把 Access Token 写入 `~/.npmrc`（`//registry.npmjs.org/:_authToken=...`）；不要把 token 发给我，也不要让我代输。')
+      }
+      if (!registryIsNpm) {
+        next.push(`当前 registry 不是 npm 官方源（${registry}）。镜像/私服是 403 的常见原因；请先确认是否应执行 \`npm config set registry https://registry.npmjs.org/\`。我不会自动改。`)
+      }
+      if (!clean) next.push('git 工作区不干净；先提交或处理改动，再发布。')
+      if (Number(ahead.stdout.trim() || 0) > 0) next.push(`本地领先远端 ${String(ahead.stdout.trim())} 个提交；先 push 或确认要发布的提交。`)
+      if (Number(behind.stdout.trim() || 0) > 0) next.push(`本地落后远端 ${String(behind.stdout.trim())} 个提交；先 pull/rebase。`)
+      if (!changelog) next.push('未找到 CHANGELOG.md；发布前补一份变更记录（至少写本版本）。')
+      if (!versionAvailable) next.push(`npm 上已存在 ${name}@${version}；先提升版本并更新 CHANGELOG。`)
+      const canApply = loggedIn && versionAvailable && clean && registryIsNpm
+      const text = [
+        `## 发布检查：${name}@${version}`,
+        '',
+        `- 包目录：${found.dir}`,
+        `- registry：${registry}`,
+        `- npm 登录：${loggedIn ? `已登录（${who.stdout.trim()}）` : '未登录（npm whoami 返回 ENEEDAUTH）'}`,
+        `- 包名：${nameAvailable ? '可用（npm view 404）' : `已存在（最新 ${view.stdout.trim() || 'unknown'}）`}`,
+        `- 本版本：${versionAvailable ? '未被占用' : '已存在，需升版本'}`,
+        `- git：${clean ? '工作区干净' : '有未提交改动'}；领先 ${ahead.stdout.trim() || '?'} / 落后 ${behind.stdout.trim() || '?'}`,
+        `- tags：${tags.stdout.trim() || '无'}`,
+        `- 仓库：${repo || '无'}`,
+        `- CHANGELOG：${changelog ?? '未找到'}`,
+        '',
+        canApply ? '检查通过，可以进入发布确认。' : '暂不能自动发布，先处理下列事项：',
+        ...next.map((line) => `- ${line}`),
+        '',
+        `确认串（只有在用户明确同意后才能用于发布）：${releaseConfirmation(plan)}`,
+        `planToken：${planToken}`,
+      ].join('\n')
+      return { text, planToken, name, version, registry, repo, loggedIn, nameAvailable, versionAvailable, clean, canApply }
+    },
+  })
+
+  add({
+    name: 'personal_bot_release_apply',
+    description:
+      '在用户明确同意后执行不可逆发布：构建、git tag/push、npm publish、GitHub release，并在结束后验证 npm view、远端 tag 与 GitHub release。必须带 release_check 返回的 planToken 和完全一致的确认串；未登录/registry 镜像/工作区不干净会拒绝执行，不会代做 npm login 或读取 token。',
+    parameters: json(
+      {
+        planToken: string('release_check 返回的 planToken'),
+        confirmation: string('用户确认的完整串：PUBLISH <name>@<version> -> <registry>'),
+        confirmed: boolean('必须为 true，表示用户当下明确同意发布'),
+      },
+      ['planToken', 'confirmation', 'confirmed'],
+    ),
+    run: async (args) => {
+      const token = readText(args.planToken, 'planToken', { required: true, max: 100 })
+      const confirmation = readText(args.confirmation, 'confirmation', { required: true, max: 500 })
+      const confirmed = readBoolean(args.confirmed, 'confirmed')
+      if (confirmed !== true) throw new Error('发布被拒绝：必须由用户当下明确确认（confirmed=true）。')
+      const plan = releasePlans.get(token)
+      if (!plan) throw new Error('planToken 无效或已使用；请重新执行 release_check。')
+      if (Date.now() > plan.expiresAt) {
+        releasePlans.delete(token)
+        throw new Error('发布计划已过期；请重新执行 release_check。')
+      }
+      if (!validateReleaseConfirmation(plan, confirmation)) {
+        throw new Error(`确认串不匹配。必须精确为：${releaseConfirmation(plan)}`)
+      }
+      const file = join(plan.dir, 'package.json')
+      const pkg = JSON.parse(readFileSync(file, 'utf8'))
+      if (String(pkg.name) !== plan.name || String(pkg.version) !== plan.version) {
+        throw new Error('package.json 的 name/version 已变化；请重新检查。')
+      }
+      const who = runCommand(npmCommand, ['whoami'], plan.dir, 30_000)
+      if (!who.ok) {
+        return {
+          text: `拒绝发布：npm 仍未登录。\n\n请在终端执行 npm login，或把 Access Token 写入 ~/.npmrc。\n${classifyReleaseFailure(`${who.stdout}\n${who.stderr}`)}`,
+          ok: false,
+        }
+      }
+      const registryNow = runCommand(npmCommand, ['config', 'get', 'registry'], plan.dir).stdout.trim().replace(/\/+$/, '')
+      if (registryNow !== plan.registry) {
+        throw new Error(`registry 已变化：计划是 ${plan.registry}，当前是 ${registryNow}；请重新检查。`)
+      }
+      if (registryNow !== 'https://registry.npmjs.org') {
+        throw new Error(`拒绝发布到非 npm 官方 registry：${registryNow}。请先确认并修正 registry。`)
+      }
+      const gitStatus = runCommand('git', ['status', '--porcelain'], plan.dir)
+      if (!gitStatus.ok || gitStatus.stdout.trim()) throw new Error('git 工作区不干净，拒绝发布。')
+      const tag = `v${plan.version}`
+      const existingTag = runCommand('git', ['tag', '--list', tag], plan.dir)
+      if (existingTag.stdout.trim()) throw new Error(`tag ${tag} 已存在，拒绝覆盖。`)
+      const steps = []
+      const fail = (title, result) => ({
+        text: `发布中止：${title}\n\n${classifyReleaseFailure(`${result.stdout}\n${result.stderr}`)}`,
+        ok: false,
+        steps,
+      })
+      releasePlans.delete(token)
+      if (pkg.scripts?.build) {
+        const build = runCommand(npmCommand, ['run', 'build'], plan.dir, 300_000)
+        if (!build.ok) return fail('构建失败', build)
+        steps.push('构建通过')
+      }
+      const tagResult = runCommand('git', ['tag', tag], plan.dir)
+      if (!tagResult.ok) return fail(`创建 tag ${tag} 失败`, tagResult)
+      steps.push(`tag ${tag}`)
+      const pushHead = runCommand('git', ['push', 'origin', 'HEAD'], plan.dir, 180_000)
+      if (!pushHead.ok) return fail('push 分支失败', pushHead)
+      steps.push('push HEAD')
+      const pushTag = runCommand('git', ['push', 'origin', tag], plan.dir, 180_000)
+      if (!pushTag.ok) return fail(`push tag ${tag} 失败`, pushTag)
+      steps.push(`push ${tag}`)
+      const publish = runCommand(npmCommand, ['publish', '--access', 'public'], plan.dir, 300_000)
+      if (!publish.ok) return fail('npm publish 失败', publish)
+      steps.push('npm publish')
+      let release = { ok: false, stdout: '', stderr: 'gh unavailable' }
+      try {
+        release = runCommand(
+          'gh',
+          ['release', 'create', tag, '--title', tag, '--notes', `Release ${tag}`],
+          plan.dir,
+          120_000,
+        )
+      } catch {
+        /* reported below */
+      }
+      if (release.ok) steps.push('GitHub release')
+      const verifyVersion = runCommand(npmCommand, ['view', `${plan.name}@${plan.version}`, 'version'], plan.dir, 30_000)
+      const verifyTag = runCommand('git', ['ls-remote', '--tags', 'origin', `refs/tags/${tag}`], plan.dir, 60_000)
+      let verifyRelease = { ok: false, stdout: '', stderr: '' }
+      try {
+        verifyRelease = runCommand('gh', ['release', 'view', tag, '--json', 'tagName,url'], plan.dir, 60_000)
+      } catch {
+        /* optional */
+      }
+      return {
+        text: [
+          `发布完成：${plan.name}@${plan.version}`,
+          `- 构建/tag/push/publish：${steps.join('、')}`,
+          `- npm 验证：${verifyVersion.ok ? `已查到 ${plan.name}@${plan.version}` : '未查到，需检查'}`,
+          `- 远端 tag：${verifyTag.ok && verifyTag.stdout.trim() ? '已存在' : '未确认'}`,
+          `- GitHub release：${verifyRelease.ok ? verifyRelease.stdout.trim() : '未创建/未确认'}`,
+          release.ok ? '' : `- GitHub release 失败：${release.stderr.trim().slice(-500)}`,
+        ]
+          .filter(Boolean)
+          .join('\n'),
+        ok: verifyVersion.ok,
+        steps,
+      }
+    },
+  })
+
+  add({
+    name: 'personal_bot_dsh_inventory',
+    description:
+      '盘点当前 DSH 的所有工作区（项目目录）与会话：标题、路径、在线状态、所属工作区与预设。做跨项目规划、判断归属或派发前先调用；它只读取，不改任何会话。列出的会话 ID 可直接用于 personal_bot_session_send 续接已有会话。',
+    parameters: json({
+      includeEmpty: boolean('是否列出没有会话的工作区，默认 true'),
+    }),
+    run: async (args) => {
+      const registry = ctx.get?.('workspaceRegistry')
+      if (!registry || typeof registry.list !== 'function') {
+        throw new Error('当前 DSH 进程没有 workspaceRegistry，无法盘点工作区。')
+      }
+      const workspaces = registry.list()
+      const includeEmpty = readBoolean(args.includeEmpty, 'includeEmpty') ?? true
+      const query = ctx.get?.('sessionQuery')
+      const liveIds = new Set((ctx.get?.('agents')?.list?.() ?? []).map((agent) => agent.id))
+      let records = []
+      try {
+        records = query?.listSessions ? await query.listSessions() : []
+      } catch {
+        records = []
+      }
+      const headerById = new Map(records.map((record) => [record.header.id, record.header]))
+      const ownedIds = [...new Set(workspaces.flatMap((workspace) => [...(workspace.sessionIds ?? [])]))]
+      let titleResults = []
+      try {
+        titleResults = query?.readTitleSnapshots ? await query.readTitleSnapshots(ownedIds) : []
+      } catch {
+        titleResults = []
+      }
+      const titleById = new Map(
+        titleResults
+          .filter((result) => result.status === 'fulfilled')
+          .map((result) => [result.sessionId, result.value?.title?.title]),
+      )
+      const lines = [`## 工作区（${workspaces.length}）`]
+      let sessionCount = 0
+      for (const workspace of workspaces) {
+        const ids = [...(workspace.sessionIds ?? [])]
+        if (!includeEmpty && ids.length === 0) continue
+        lines.push('', `### ${workspace.title}`, `路径：${workspace.path} · 会话 ${ids.length}`)
+        for (const id of ids.slice(0, 30)) {
+          const header = headerById.get(id)
+          const title = titleById.get(id) ?? header?.cwd ?? id
+          const live = liveIds.has(id) ? ' · 在线' : ''
+          const preset = header?.agentPreset ? ` · ${header.agentPreset}` : ''
+          lines.push(`- ${title}（${id}）${live}${preset}`)
+          sessionCount += 1
+        }
+        if (ids.length > 30) lines.push(`- …另有 ${ids.length - 30} 个会话未列出`)
+      }
+      const grouped = new Set(workspaces.flatMap((workspace) => [...(workspace.sessionIds ?? [])]))
+      const ungrouped = records.map((record) => record.header).filter((header) => !grouped.has(header.id))
+      if (ungrouped.length) {
+        lines.push('', '### 未分组会话')
+        for (const header of ungrouped.slice(0, 30)) {
+          const title = titleById.get(header.id) ?? header.cwd ?? header.id
+          lines.push(`- ${title}（${header.id}）${liveIds.has(header.id) ? ' · 在线' : ''}`)
+        }
+      }
+      lines.push('', `共 ${workspaces.length} 个工作区，${sessionCount} 个已归属会话。要打开某个会话，让用户在左侧栏选择；要续接已有会话，用 personal_bot_session_send（sessionId 已列出），不要为续接新建会话。`)
+      return { text: lines.join('\n'), workspaces: workspaces.length, sessions: sessionCount }
+    },
+  })
+
+  return tools
+}
+
+/* ------------------------------------------------------------------ */
+/* /personal-bot overview command                                             */
+/* ------------------------------------------------------------------ */
+
+async function overviewText(store) {
+  const state = await store.mutate(async (draft) => {
+    const spaces = Object.values(draft.spaces).filter((space) => space.status === 'active')
+    for (const space of spaces) await store.syncSpaceEdits(space)
+    return draft
+  })
+  const spaces = Object.values(state.spaces)
+    .filter((space) => space.status === 'active')
+    .sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)))
+  const activeLedger = state.ledger.filter(
+    (entry) => entry.status === 'active' && (entry.kind !== 'constraint' || !isExpired(entry)),
+  )
+  const openQuestions = []
+  for (const space of spaces) {
+    for (const question of space.brief.openQuestions) {
+      if (question.status === 'open') openQuestions.push(question)
+    }
+  }
+
+  const lines = ['**Personal Bot · 事项总览**']
+  if (state.recovered) {
+    lines.push('', `注意：状态文件损坏，已备份到 ${state.recovered.backup}，当前从空白重新开始。`)
+  }
+  if (!spaces.length) {
+    lines.push('', '还没有活跃事项。直接告诉我要做什么，我会先建一个事项再派活。')
+  } else {
+    lines.push('', `活跃事项 ${spaces.length} 个：`)
+    for (const space of spaces.slice(0, 8)) {
+      const open = space.brief.openQuestions.filter((question) => question.status === 'open').length
+      lines.push(
+        `- **${space.name}** — ${space.brief.progress || '（暂无进展）'}${open ? `（${open} 个待答问题）` : ''}`,
+      )
+    }
+    if (spaces.length > 8) lines.push(`- 另有 ${spaces.length - 8} 个事项未显示`)
+  }
+  if (openQuestions.length) {
+    lines.push('', '**待您回答**')
+    for (const question of openQuestions.slice(0, 4)) {
+      lines.push(`- ${question.question}（问过 ${question.askedCount ?? 0} 次）`)
+    }
+    if (openQuestions.length > 4) lines.push(`- 另有 ${openQuestions.length - 4} 个问题`)
+  }
+  if (activeLedger.length) {
+    lines.push('', '**长期规则与提醒**')
+    for (const entry of activeLedger.slice(0, 6)) {
+      const label =
+        entry.kind === 'correction'
+          ? '纠正'
+          : entry.kind === 'constraint'
+            ? '约束'
+            : entry.kind === 'open_question'
+              ? '待答'
+              : '待写'
+      lines.push(`- [${label}] ${entry.text}${entry.replaces ? `（取代：${entry.replaces}）` : ''}`)
+    }
+    if (activeLedger.length > 6) lines.push(`- 另有 ${activeLedger.length - 6} 条`)
+  }
+  lines.push('', `事项简报可直接编辑：${join(store.directory, 'spaces')}`)
+  return lines.join('\n')
+}
+
+/* ------------------------------------------------------------------ */
+/* Plugin entry                                                       */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Best-effort activation beacon. `activation.json` proves the preset
+ * composition actually imported and applied this package; a preset whose
+ * nested row fails stays on the roster with a diagnostic instead of throwing.
+ */
+function markActivation(directory) {
+  try {
+    mkdirSync(directory, { recursive: true })
+    writeFileSync(
+      join(directory, 'activation.json'),
+      `${JSON.stringify({ version: VERSION, activatedAt: nowIso(), pid: process.pid }, null, 2)}\n`,
+      'utf8',
+    )
+  } catch {
+    /* diagnostics only: activation must not fail because the beacon cannot be written */
+  }
+}
+
+export function apply(ctx, config) {
+  const configuredDir = config && typeof config === 'object' ? config.dataDir : undefined
+  const directory = dataRoot(configuredDir)
+  const store = new MemoryStore(directory)
+  const tools = createTools(store, ctx)
+
+  ctx.effect(() => {
+    const disposers = tools.map((definition) => ctx.tools.register(definition))
+    return () => {
+      for (const dispose of disposers) {
+        try {
+          dispose()
+        } catch {
+          /* the registry may already be gone */
+        }
+      }
+    }
+  })
+
+  const commands = ctx.get?.('commands')
+  if (commands) {
+    ctx.effect(() =>
+      commands.register({
+        name: 'personal-bot',
+        description: '查看 Personal Bot的事项、账本与待答问题',
+        handler: async () => {
+          try {
+            return { kind: 'success', text: await overviewText(store) }
+          } catch (error) {
+            return { kind: 'error', text: `读取项目记忆失败：${error?.message ?? error}` }
+          }
+        },
+      }),
+    )
+  }
+
+  // Written only after every registration above succeeded, so the beacon is a
+  // real health signal for the preset composition.
+  markActivation(directory)
+  return store
+}
+
+/** Names exported for diagnostics and tests. */
+export const TOOL_NAMES = [
+  'personal_bot_space_create',
+  'personal_bot_space_list',
+  'personal_bot_space_get',
+  'personal_bot_space_update',
+  'personal_bot_task_add',
+  'personal_bot_task_update',
+  'personal_bot_ledger_add',
+  'personal_bot_ledger_list',
+  'personal_bot_ledger_update',
+  'personal_bot_ledger_close',
+  'personal_bot_verify_record',
+  'personal_bot_verify_amend',
+  'personal_bot_verify_list',
+  'personal_bot_session_send',
+  'personal_bot_ask_project',
+  'personal_bot_release_check',
+  'personal_bot_release_apply',
+  'personal_bot_dsh_inventory',
+]
+
+export { BRIEF_SECTIONS }

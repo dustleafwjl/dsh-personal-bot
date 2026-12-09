@@ -1,0 +1,21 @@
+# Dependencies
+node_modules/
+
+# Local backups and process screenshots
+.backup/
+.preview/
+
+# Local progress board (working document, not shipped source)
+PROGRESS.md
+
+# Local state, logs, credentials and OS metadata
+*.log
+logs/
+.env
+.env.*
+.npmrc
+*.pem
+*.key
+*.token
+.DS_Store
+Thumbs.db

@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Personal Bot",
+    "description": "Adds a global Personal Bot (Super Agent) conversation, a coordinator preset, and durable project memory for DeepSeek Harness. Personal Bot in the left sidebar is a New-Session-like entry: it creates no session by itself; an existing conversation opens directly, otherwise it waits for your first message. It is global and needs no project picker: it dispatches subagents with the target project cwd and a suitable preset (standard/minimal/cordis/ptc), and completion notices return to the conversation. Existing sessions can be continued with personal_bot_session_send; when that turn ends, the final result, failure reason, or timeout is delivered to the coordinator as an internal receipt (source kind personal-bot/notification) that the chat hides, leaving only the coordinator's reply visible. Assistant status is a right-side drawer beside the Personal Bot conversation, showing only a global summary, Running now, and Waiting for you; it opens by default when entering from Personal Bot. Data stays local; disabling the bundle removes the preset, pages and tools but keeps the stored files.",
+    "detail": "docs/DETAIL.md"
+  }
+}

@@ -1,0 +1,245 @@
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import test from 'node:test'
+
+/**
+ * The client module runs in the browser against the host's module table. This
+ * test boots its factory in Node with a stub React + slots + locale so a
+ * registration mistake fails here instead of in a refreshed page.
+ */
+test('client half registers the sidebar entry, the main page and its dictionaries', async (t) => {
+  const source = readFileSync(new URL('../client.js', import.meta.url), 'utf8')
+  let registered
+  const previousWindow = globalThis.window
+  const previousFetch = globalThis.fetch
+  globalThis.window = {
+    __ModuleLoader__: {
+      load(definition) {
+        registered = definition
+      },
+    },
+  }
+  globalThis.fetch = async () => ({ ok: true, status: 204 })
+
+  t.after(() => {
+    if (previousWindow === undefined) delete globalThis.window
+    else globalThis.window = previousWindow
+    if (previousFetch === undefined) delete globalThis.fetch
+    else globalThis.fetch = previousFetch
+  })
+
+  const React = {
+    createElement(type, props, ...children) {
+      return { type, props: props ?? {}, children }
+    },
+  }
+  // The module is a plain browser script; execute it with a require stub.
+  const run = new Function('require', source)
+  run((id) => {
+    if (id === 'react') return React
+    throw new Error(`unexpected client import: ${id}`)
+  })
+
+  assert.ok(registered, 'module registered itself with the loader')
+  assert.equal(registered.id, 'dsh-personal-bot')
+
+  const localeRegistrations = []
+  const slotRegistrations = []
+  const conversationDefinitions = []
+  const rightTabTypes = []
+  const triggerSources = []
+  const ctx = {
+    effect(callback) {
+      return callback()
+    },
+    locale: {
+      register(namespace, dictionaries) {
+        localeRegistrations.push({ namespace, dictionaries })
+        return () => {}
+      },
+      bind(namespace) {
+        return (key) => {
+          const dictionaries = localeRegistrations.find((item) => item.namespace === namespace)?.dictionaries
+          return dictionaries?.zh?.[key] ?? dictionaries?.en?.[key] ?? key
+        }
+      },
+    },
+    uiConversation: {
+      events: {
+        register(definition) {
+          conversationDefinitions.push(definition)
+          return () => {}
+        },
+      },
+    },
+    inputTriggers: {
+      registerSource(source) {
+        triggerSources.push(source)
+        return () => {}
+      },
+    },
+    workspaces: {
+      list: {
+        getSnapshot() {
+          return {
+            items: [
+              { workspaceId: 'w1', title: 'dsh-personal-bot', path: 'D:\\Workspace\\dsh-personal-bot' },
+              { workspaceId: 'w2', title: 'game-project', path: 'D:\\Workspace\\game_workspace\\game-project' },
+            ],
+          }
+        },
+      },
+    },
+    sessions: {
+      list: {
+        getSnapshot() {
+          return {
+            byId: {
+              'session-personal': { projectionValues: { agentPreset: 'personal-bot' } },
+              'session-other': { projectionValues: { agentPreset: 'standard' } },
+            },
+          }
+        },
+      },
+    },
+    sidebarRightTabs: {
+      register(definition) {
+        rightTabTypes.push(definition)
+        return () => {}
+      },
+    },
+    sidebarRight: {
+      active() {
+        return undefined
+      },
+      isExpanded() {
+        return false
+      },
+      openTab() {},
+      hide() {},
+      focus() {},
+    },
+    slots: {
+      inject(slot, callback) {
+        callback()
+      },
+      register(options, component) {
+        slotRegistrations.push({ options, component })
+        return () => {}
+      },
+    },
+  }
+
+  const module = registered.factory((id) => {
+    if (id === 'react') return React
+    throw new Error(`unexpected client import: ${id}`)
+  })
+  assert.ok(module.inject.includes('uiWorkspace'))
+  assert.ok(module.inject.includes('uiConversation'))
+  assert.ok(module.inject.includes('sidebarRight'))
+  module.apply(ctx)
+
+  assert.equal(localeRegistrations.length, 1)
+  assert.equal(localeRegistrations[0].namespace, 'personal-bot')
+  assert.equal(localeRegistrations[0].dictionaries.zh.nav, '个人助手')
+  assert.equal(localeRegistrations[0].dictionaries.en.nav, 'Personal Bot')
+
+  const main = slotRegistrations.find((item) => item.options.name === 'main')
+  assert.ok(main, 'registers the main panel')
+  assert.equal(main.options.key, 'personal-bot')
+  assert.equal(typeof main.component, 'function')
+
+  const panel = slotRegistrations.find((item) => item.options.name === 'sidebar.panellist')
+  assert.ok(panel, 'registers the sidebar entry')
+  assert.equal(panel.options.id, 'personal-bot')
+  assert.equal(panel.options.order, -1)
+  assert.equal(typeof panel.options.label, 'function')
+  assert.equal(panel.options.label(), '个人助手')
+  assert.equal(typeof panel.component, 'function')
+
+  const launcherInjects = main.options.inject()
+  assert.equal(typeof launcherInjects.openStatus, 'function')
+
+  const rightBody = slotRegistrations.find(
+    (item) => item.options.name === 'sidebar.right.pane.tab' && item.options.key === 'dsh-personal-bot-status',
+  )
+  assert.ok(rightBody, 'registers the assistant status drawer body')
+  const rightInjects = rightBody.options.inject()
+  assert.equal(typeof rightInjects.openSession, 'function')
+  assert.equal(typeof rightInjects.closeDrawer, 'function')
+  assert.ok(
+    slotRegistrations.some(
+      (item) =>
+        item.options.name === 'sidebar.right.pane.tab.title' &&
+        item.options.key === 'dsh-personal-bot-status',
+    ),
+    'registers the drawer title',
+  )
+  const rightType = rightTabTypes.find((definition) => definition.id === 'dsh-personal-bot-status')
+  assert.ok(rightType, 'registers the right-sidebar tab type')
+  assert.equal(rightType.kind, 'personal-bot-status')
+
+  const header = slotRegistrations.find(
+    (item) => item.options.name === 'conversation.session.header.actions',
+  )
+  assert.ok(header, 'registers the conversation-header status action')
+  assert.equal(header.options.id, 'personal-bot-status')
+  assert.equal(typeof header.options.inject().openStatus, 'function')
+  let opened = 0
+  const rendered = header.component({
+    useProjection: () => 'personal-bot',
+    t: (key) => key,
+    openStatus: () => {
+      opened += 1
+    },
+  })
+  assert.equal(rendered.type, 'button')
+  rendered.props.onClick()
+  assert.equal(opened, 1)
+  assert.equal(
+    header.component({ useProjection: () => 'standard', t: (key) => key, openStatus() {} }),
+    null,
+    'other workspaces must not show the Personal Bot status action',
+  )
+  const fallback = header.component({
+    useProjection: () => undefined,
+    useSessions: (selector) =>
+      selector({ byId: { 's-1': { projectionValues: { agentPreset: 'personal-bot' } } } }),
+    sessionId: 's-1',
+    t: (key) => key,
+    openStatus() {},
+  })
+  assert.equal(fallback.type, 'button')
+
+  const hidden = conversationDefinitions.find((definition) => definition.kind === 'personal-bot-notification')
+  assert.ok(hidden, 'registers the hidden notification conversation definition')
+  const match = hidden.match({
+    type: 'user/message',
+    data: { id: 'msg-1', source: { kind: 'personal-bot/notification' } },
+  })
+  assert.equal(match.exclusive, true)
+  assert.equal(hidden.match({ type: 'user/message', data: { id: 'm-2', source: { kind: 'user' } } }), null)
+  assert.equal(hidden.buildViewNode(), null)
+
+  assert.ok(module.inject.includes('inputTriggers'))
+  const projectSource = triggerSources.find((source) => source.name === 'personal-bot-project')
+  assert.ok(projectSource, 'registers the @ project source')
+  const session = { sessionId: 'session-personal' }
+  const request = { query: 'dsh', position: 'inline', drilled: false, signal: new AbortController().signal }
+  const rows = await projectSource.candidates(session, request)
+  assert.equal(rows.length, 1)
+  assert.equal(rows[0].label, 'dsh-personal-bot')
+  assert.equal(rows[0].description, 'dsh-personal-bot')
+  const empty = await projectSource.candidates(session, { ...request, query: 'zzzz' })
+  assert.equal(empty.length, 1)
+  assert.equal(empty[0].label, '没有匹配的项目')
+  assert.deepEqual(
+    await projectSource.candidates({ sessionId: 'session-other' }, request),
+    [],
+    'project @ only participates in Personal Bot sessions',
+  )
+  const pick = projectSource.onPick({ candidate: rows[0] })
+  assert.equal(pick.insert.source, 'personal-bot-project')
+  assert.equal(pick.insert.label, 'dsh-personal-bot')
+  assert.match(await projectSource.codec.serialize(pick.insert.ref), /dsh-personal-bot/)
+})
