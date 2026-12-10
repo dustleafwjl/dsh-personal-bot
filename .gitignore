@@ -8,6 +8,9 @@ node_modules/
 # Local progress board (working document, not shipped source)
 PROGRESS.md
 
+# Draft submission material for external listings (kept on disk, never shipped)
+.submission/
+
 # Local state, logs, credentials and OS metadata
 *.log
 logs/

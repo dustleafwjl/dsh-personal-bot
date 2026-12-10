@@ -8,8 +8,10 @@ window.__ModuleLoader__.load({
     const ROUTE = '/plugins/dsh-personal-bot/state'
 const HOST_INFO_ROUTE = '/plugins/dsh-personal-bot/version'
 const EXPECTED_HOST_API = 2
-const STATUS_NAME_ZH = '工作台'
-const STATUS_NAME_EN = 'Workbench'
+const ENTRY_NAME_ZH = '个人助手'
+const ENTRY_NAME_EN = 'Personal Bot'
+const PANEL_NAME_ZH = '工作台'
+const PANEL_NAME_EN = 'Workbench'
     const STATUS_TAB_IDS = ['workspaces', 'sessions', 'spaces', 'ledger', 'settings']
     const STATUS_TAB_LABEL_KEYS = {
       workspaces: 'tabWorkspaces',
@@ -89,11 +91,11 @@ const STATUS_NAME_EN = 'Workbench'
     /* ---------------------------------------------------------------- */
 
     const zh = {
-      nav: STATUS_NAME_ZH,
-      title: '个人助手',
+      nav: ENTRY_NAME_ZH,
+      title: ENTRY_NAME_ZH,
       subtitle: 'Super Agent · 统管所有工作区、项目与会话',
-      statusNav: STATUS_NAME_ZH,
-      statusTitle: STATUS_NAME_ZH,
+      statusNav: PANEL_NAME_ZH,
+      statusTitle: PANEL_NAME_ZH,
       statusSubtitle: '调度视角：谁在跑、卡在哪、等你定什么',
       opening: '正在打开个人助手会话…',
       launchSubtitle: '你的 Super Agent · 统管所有工作区、项目与会话，不需要选项目',
@@ -107,7 +109,7 @@ const STATUS_NAME_EN = 'Workbench'
       railSpaces: '活跃事项',
       railRules: '现行规则',
       railQuestions: '待决策',
-      viewStatus: `查看${STATUS_NAME_ZH}`,
+      viewStatus: `查看${PANEL_NAME_ZH}`,
       drawerSubtitle: '在跑什么、待决策什么',
       close: '关闭',
       runningNow: '正在运行',
@@ -264,11 +266,11 @@ const STATUS_NAME_EN = 'Workbench'
     }
 
     const en = {
-      nav: STATUS_NAME_EN,
-      title: 'Personal Bot',
+      nav: ENTRY_NAME_EN,
+      title: ENTRY_NAME_EN,
       subtitle: 'Super Agent · manages every workspace, project and session',
-      statusNav: STATUS_NAME_EN,
-      statusTitle: STATUS_NAME_EN,
+      statusNav: PANEL_NAME_EN,
+      statusTitle: PANEL_NAME_EN,
       statusSubtitle: 'Dispatch view: who is running, where it is stuck, what needs your decision',
       opening: 'Opening the Personal Bot session…',
       launchSubtitle: 'Your Super Agent · manages every workspace, project and session — no project picker',
@@ -282,7 +284,7 @@ const STATUS_NAME_EN = 'Workbench'
       railSpaces: 'Active spaces',
       railRules: 'Active rules',
       railQuestions: 'Pending decisions',
-      viewStatus: `View ${STATUS_NAME_EN}`,
+      viewStatus: `View ${PANEL_NAME_EN}`,
       drawerSubtitle: 'What is running and what needs a decision',
       close: 'Close',
       runningNow: 'Running now',
