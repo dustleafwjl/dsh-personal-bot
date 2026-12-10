@@ -4,6 +4,14 @@
   "type": "module",
   "description": "Coordinator agent preset for DeepSeek Harness: dispatches work, verifies results independently, and keeps durable space, ledger and verification memory across sessions.",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/dustleafwjl/dsh-personal-bot.git"
+  },
+  "homepage": "https://github.com/dustleafwjl/dsh-personal-bot#readme",
+  "bugs": {
+    "url": "https://github.com/dustleafwjl/dsh-personal-bot/issues"
+  },
   "exports": {
     ".": "./index.js",
     "./tools": "./tools.js",
