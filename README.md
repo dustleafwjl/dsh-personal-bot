@@ -53,7 +53,9 @@
 
 其中最高的一项是 `@deepseek-ai/dsh-tool-subagent` 的预设置字段，因此下限取 `0.2.2-rc.1`。**不要往更低版本降**：`0.2.1-rc.5` 及更早版本的 `dsh-tool-subagent` 只有 `modelSelectionSettings`，没有 `agentPreset` / `allowedAgentPresets` / `modelSelection` / `modelDiscovery`；这些配置要么被拒绝、要么被忽略，子 Agent 会退回继承协调者预设（本包刻意避免的行为），派活语义不再受控。
 
-`peerDependencies` 为空是有意的：本包不在运行时 import 任何 `@deepseek-ai/*` 包，客户端模块由 Host 扫描注入，Host 侧只用 `ctx.get(...)` 取服务，所以没有可以写死范围的 peer 依赖。若将来要声明，注意预发布语义：`>=0.2.2-rc.1 <0.3.0` 会静默排除其它预发布版本，需显式 `||` 分支（如 `>=0.2.2-rc.1 <0.3.0 || >=0.2.3-alpha.1 <0.3.0` 这种写法要按实际验证结果写）。
+`peerDependencies` 为空是有意的：本包不在运行时 import 任何 `@deepseek-ai/*` 包，客户端模块由 Host 扫描注入，Host 侧只用 `ctx.get(...)` 取服务，所以没有可以写死范围的 peer 依赖。
+
+预发布语义按实际验证结果处理：`>=0.2.2-rc.1 <0.3.0` 能匹配 `0.2.2-rc.1` … `0.2.2-rc.5` 和 `0.2.2` 正式版（node-semver 实测），但**不会**匹配 `0.2.3-alpha.x`——这是有意的：本包只在 0.2.2 系列上验证过，0.2.3 的 alpha 是未验证的下一版本线。等 0.2.3 出 rc 并验证通过后，再追加显式分支（`|| >=0.2.3-rc.1 <0.3.0`）。
 
 ## 安装与启用
 

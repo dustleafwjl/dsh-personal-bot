@@ -68,7 +68,9 @@ point them at.
 
 The highest requirement is the preset-selection fields of `@deepseek-ai/dsh-tool-subagent`, so the floor is `0.2.2-rc.1`. **Do not lower it further:** on `0.2.1-rc.5` and earlier, `dsh-tool-subagent` only exposes `modelSelectionSettings` and has no `agentPreset` / `allowedAgentPresets` / `modelSelection` / `modelDiscovery`; those keys are either rejected or ignored and child agents fall back to inheriting the coordinator preset, which this package deliberately avoids.
 
-`peerDependencies` stays empty on purpose: the package imports no `@deepseek-ai/*` module at runtime — the Host scans and injects the client module, and the Host side only resolves services through `ctx.get(...)` — so there is no peer range to pin. If one is ever added, mind prerelease semantics: a range such as `>=0.2.2-rc.1 <0.3.0` silently excludes other prereleases unless an explicit `||` branch covers them.
+`peerDependencies` stays empty on purpose: the package imports no `@deepseek-ai/*` module at runtime — the Host scans and injects the client module, and the Host side only resolves services through `ctx.get(...)` — so there is no peer range to pin.
+
+Prerelease semantics are handled against the versions actually verified: `>=0.2.2-rc.1 <0.3.0` matches `0.2.2-rc.1` … `0.2.2-rc.5` and `0.2.2` (checked with node-semver), but **not** `0.2.3-alpha.x`. That is deliberate: this package was only verified on the 0.2.2 line, and 0.2.3 alphas are the next, unverified version line. Once 0.2.3 reaches rc and is verified, add an explicit branch (`|| >=0.2.3-rc.1 <0.3.0`).
 
 ## Install and enable
 
