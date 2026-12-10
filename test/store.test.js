@@ -23,6 +23,30 @@ async function harness(t) {
       return callback()
     },
     get(name) {
+      if (name === 'sessions') {
+        return {
+          get(sessionId) {
+            if (sessionId !== 'session-1') return undefined
+            return {
+              snapshotEvents: () => [
+                {
+                  type: 'user/message',
+                  data: {
+                    id: 'msg-1',
+                    source: { kind: 'user' },
+                    content: [
+                      {
+                        type: 'text',
+                        text: '以后先跑测试再交付\n美术只用项目现有素材\n要不要支持微信登录？',
+                      },
+                    ],
+                  },
+                },
+              ],
+            }
+          },
+        }
+      }
       if (name !== 'commands') return undefined
       return {
         register(definition) {
@@ -154,23 +178,42 @@ test('ledger enforces correction replaces and supports list, update and close', 
   const { tools } = await harness(t)
 
   await assert.rejects(
-    () => call(tools, 'personal_bot_ledger_add', { kind: 'correction', text: '以后先跑测试' }),
+    () =>
+      call(tools, 'personal_bot_ledger_add', {
+        kind: 'correction',
+        text: '以后先跑测试',
+        sourceQuote: '以后先跑测试再交付',
+        sourceConversation: 'session-1',
+        sourceMessageId: 'msg-1',
+        evidenceRef: 'msg-1',
+      }),
     /replaces/,
   )
 
   const correction = await call(tools, 'personal_bot_ledger_add', {
     kind: 'correction',
     text: '以后先跑测试再交付',
+    sourceQuote: '以后先跑测试再交付',
+    sourceConversation: 'session-1',
+    sourceMessageId: 'msg-1',
+    evidenceRef: 'msg-1',
     replaces: '以前只看代码不跑',
   })
   const constraint = await call(tools, 'personal_bot_ledger_add', {
     kind: 'constraint',
     text: '美术只用项目现有素材',
+    sourceQuote: '美术只用项目现有素材',
+    sourceConversation: 'session-1',
+    sourceMessageId: 'msg-1',
+    evidenceRef: 'msg-1',
     scope: 'all',
   })
   const question = await call(tools, 'personal_bot_ledger_add', {
     kind: 'open_question',
     text: '要不要支持微信登录？',
+    sourceQuote: '要不要支持微信登录？',
+    sourceConversation: 'session-1',
+    sourceMessageId: 'msg-1',
     askedCount: 2,
   })
   assert.ok(correction.entryId)
@@ -179,6 +222,7 @@ test('ledger enforces correction replaces and supports list, update and close', 
 
   const listed = await call(tools, 'personal_bot_ledger_list')
   assert.match(listed.text, /以后先跑测试再交付/)
+  assert.match(listed.text, /出处：用户原话「以后先跑测试再交付」/)
   assert.match(listed.text, /问过 2 次/)
 
   const updated = await call(tools, 'personal_bot_ledger_update', {
@@ -250,7 +294,14 @@ test('parseBriefMarkdown ignores non-brief documents', () => {
 test('registers the /personal-bot overview command with spaces and ledger counts', async (t) => {
   const { tools, commands } = await harness(t)
   await createSpace(tools)
-  await call(tools, 'personal_bot_ledger_add', { kind: 'constraint', text: '只用项目现有素材' })
+  await call(tools, 'personal_bot_ledger_add', {
+    kind: 'constraint',
+    text: '只用项目现有素材',
+    sourceQuote: '美术只用项目现有素材',
+    sourceConversation: 'session-1',
+    sourceMessageId: 'msg-1',
+    evidenceRef: 'msg-1',
+  })
 
   const command = commands.get('personal-bot')
   assert.ok(command)
@@ -359,7 +410,15 @@ test('replaces the progress log and keeps an open-question answer in the mirror'
 
 test('rolls back a rejected ledger update instead of persisting a broken rule', async (t) => {
   const { tools } = await harness(t)
-  const created = await call(tools, 'personal_bot_ledger_add', { kind: 'correction', text: '新做法', replaces: '旧做法' })
+  const created = await call(tools, 'personal_bot_ledger_add', {
+    kind: 'correction',
+    text: '新做法',
+    sourceQuote: '以后先跑测试再交付',
+    sourceConversation: 'session-1',
+    sourceMessageId: 'msg-1',
+    evidenceRef: 'msg-1',
+    replaces: '旧做法',
+  })
   await assert.rejects(() => call(tools, 'personal_bot_ledger_update', { entryId: created.entryId, replaces: '' }), /replaces/)
   const listed = await call(tools, 'personal_bot_ledger_list')
   assert.match(listed.text, /旧做法/)
@@ -750,5 +809,63 @@ test('task_add refuses a task without a doneWhen contract', async (t) => {
   await assert.rejects(
     () => call(tools, 'personal_bot_task_add', { spaceId, title: 'x', description: 'y' }),
     /doneWhen/,
+  )
+})
+
+test('ledger rejects quotes that are not verbatim in the original message', async (t) => {
+  const { tools } = await harness(t)
+  await assert.rejects(
+    () =>
+      call(tools, 'personal_bot_ledger_add', {
+        kind: 'correction',
+        text: '规范',
+        sourceQuote: '我从来没说过这句',
+        sourceConversation: 'session-1',
+        evidenceRef: 'msg-1',
+        replaces: '旧规范',
+      }),
+    /未在原文中找到该引用/,
+  )
+  await assert.rejects(
+    () =>
+      call(tools, 'personal_bot_ledger_add', {
+        kind: 'constraint',
+        text: '只用现有素材',
+        sourceQuote: '美术只用项目现有素材',
+        sourceConversation: 'session-1',
+      }),
+    /evidenceRef/,
+  )
+  await assert.rejects(
+    () =>
+      call(tools, 'personal_bot_ledger_add', {
+        kind: 'context_gap',
+        text: '待定',
+        sourceQuote: '随便',
+        sourceConversation: 'session-missing',
+      }),
+    /无法核对出处/,
+  )
+})
+
+test('ledger stops at 120 live entries instead of dropping the oldest', async (t) => {
+  const { tools } = await harness(t)
+  for (let index = 0; index < 120; index += 1) {
+    await call(tools, 'personal_bot_ledger_add', {
+      kind: 'context_gap',
+      text: 'note ' + index,
+      sourceQuote: '要不要支持微信登录？',
+      sourceConversation: 'session-1',
+    })
+  }
+  await assert.rejects(
+    () =>
+      call(tools, 'personal_bot_ledger_add', {
+        kind: 'context_gap',
+        text: 'overflow',
+        sourceQuote: '要不要支持微信登录？',
+        sourceConversation: 'session-1',
+      }),
+    /120/,
   )
 })

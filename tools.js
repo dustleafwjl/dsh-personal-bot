@@ -710,25 +710,71 @@ function createTools(store, ctx) {
     },
   })
 
+﻿  const userMessagesOf = async (sessionId) => {
+    const session = ctx.get?.('sessions')?.get?.(sessionId)
+    let events = typeof session?.snapshotEvents === 'function' ? session.snapshotEvents() : null
+    if (!Array.isArray(events)) {
+      const query = ctx.get?.('sessionQuery')
+      if (query && typeof query.readSession === 'function') {
+        try {
+          const snapshot = await query.readSession(sessionId)
+          events = snapshot?.events ?? snapshot?.snapshotEvents ?? snapshot?.session?.events ?? null
+        } catch {
+          events = null
+        }
+      }
+    }
+    if (!Array.isArray(events)) return null
+    const messages = []
+    for (const event of events) {
+      if (event?.type !== 'user/message') continue
+      const kind = event.data?.source?.kind
+      if (kind !== 'user' && kind !== undefined) continue
+      const content = event.data?.content ?? event.data?.message?.content
+      const text =
+        typeof content === 'string'
+          ? content
+          : Array.isArray(content)
+            ? content
+                .filter((part) => part?.type === 'text')
+                .map((part) => part.text)
+                .join('\n')
+            : ''
+      messages.push({ id: String(event.data?.id ?? event.data?.message?.id ?? event.seq ?? ''), text })
+    }
+    return messages
+  }
+
   add({
     name: 'personal_bot_ledger_add',
     description:
-      '向跨事项账本追加一条长期记忆。四类：correction 纠正（必须写 replaces 旧做法）、constraint 约束、open_question 待答问题、context_gap 待写决定。规则变更用 personal_bot_ledger_update 改写原条目，不要新增平行条目。',
+      '向跨事项账本追加一条长期记忆。必须带 sourceQuote（用户原话逐字片段）和 sourceConversation；correction/constraint 还要 evidenceRef。四类：correction 纠正（必须写 replaces 旧做法）、constraint 约束、open_question 待答问题、context_gap 待写决定。规则变更用 personal_bot_ledger_update 改写原条目，不要新增平行条目。',
     parameters: json(
       {
         kind: string('条目类型', { enum: ['correction', 'constraint', 'open_question', 'context_gap'] }),
-        text: string('现行规则 / 问题原文 / 待写决定'),
+        text: string('现行规则 / 问题原文 / 待写决定（≤200 字）'),
+        sourceQuote: string('用户原话片段，必须逐字出现在对应会话的用户消息里（≤200 字）'),
+        sourceConversation: string('该原话所在的会话 ID'),
+        sourceMessageId: string('该原话所在的消息 ID（可得时填）'),
+        evidenceRef: string('证据：对应消息 ID 或核对记录 ID（correction/constraint 必填）'),
         replaces: string('被否定的旧做法（correction 必填）'),
         scope: string('适用范围：事项 ID、项目路径或 all'),
         expiresAt: string('过期时间 YYYY-MM-DD 或 ISO（限时约束）'),
         note: string('备注；open_question 可记问了什么'),
         askedCount: integer('open_question 已追问次数，默认 0'),
       },
-      ['kind', 'text'],
+      ['kind', 'text', 'sourceQuote', 'sourceConversation'],
     ),
     run: async (args) => {
       const kind = readKind(args.kind, 'kind', LEDGER_KINDS, { required: true })
-      const text = readText(args.text, 'text', { required: true, max: 4000 })
+      const text = readText(args.text, 'text', { required: true, max: 200 })
+      const sourceQuote = readText(args.sourceQuote, 'sourceQuote', { required: true, max: 200 })
+      const sourceConversation = readText(args.sourceConversation, 'sourceConversation', {
+        required: true,
+        max: 200,
+      })
+      const sourceMessageId = readText(args.sourceMessageId, 'sourceMessageId', { max: 200 })
+      const evidenceRef = readText(args.evidenceRef, 'evidenceRef', { max: 200 })
       const replaces = readText(args.replaces, 'replaces', { max: 2000 })
       const scope = readText(args.scope, 'scope', { max: 500 })
       const expiresAt = readTimestamp(args.expiresAt, 'expiresAt')
@@ -737,8 +783,56 @@ function createTools(store, ctx) {
       if (expiresAt !== undefined && kind !== 'constraint') {
         throw argumentError('expiresAt', '只用于 constraint（限时约束）')
       }
+      if ((kind === 'correction' || kind === 'constraint') && !evidenceRef) {
+        throw new Error('correction/constraint 必须带 evidenceRef（对应消息 ID 或核对记录 ID）；没有证据的“规则”不能进账本。')
+      }
+      const messages = await userMessagesOf(sourceConversation)
+      if (!messages || messages.length === 0) {
+        throw new Error(
+          `无法核对出处：读不到会话「${sourceConversation}」的用户消息。请把 sourceConversation 填成这条原话所在的会话 ID，并引用其中原文。`,
+        )
+      }
+      const candidates = sourceMessageId ? messages.filter((message) => message.id === sourceMessageId) : messages
+      if (candidates.length === 0) {
+        throw new Error(`未在原文中找到该引用：会话「${sourceConversation}」里没有消息 ${sourceMessageId}。请引用原文片段，不要改写。`)
+      }
+      const quote = sourceQuote.trim()
+      if (!candidates.some((message) => message.text.includes(quote))) {
+        throw new Error(
+          '未在原文中找到该引用：sourceQuote 必须逐字出现在对应会话的用户消息里（大小写、标点、空格敏感，只去掉首尾空白）。请引用原文片段，不要改写。',
+        )
+      }
       const entry = await store.mutate(async (state) => {
-        const created = createLedgerEntry({ kind, text, replaces, scope, expiresAt, note, askedCount })
+        const live = state.ledger.filter((item) => item.status === 'active').length
+        if (live >= 120) {
+          throw new Error(
+            '账本已有 120 条现行条目，达到硬上限。请先合并或关闭旧条目（personal_bot_ledger_update / personal_bot_ledger_close），不要静默丢弃或继续追加。',
+          )
+        }
+        if (kind === 'correction' || kind === 'constraint') {
+          const fromMessage = messages.some((message) => message.id === evidenceRef)
+          const verificationExists = /^vr_/.test(evidenceRef)
+            ? Object.values(state.spaces).some((space) =>
+                (space.verifications ?? []).some((record) => record.id === evidenceRef),
+              )
+            : false
+          if (!fromMessage && !verificationExists) {
+            throw new Error('evidenceRef 必须是对应的用户消息 ID，或一条已存在的核对记录 ID（vr_…）。')
+          }
+        }
+        const created = createLedgerEntry({
+          kind,
+          text,
+          sourceQuote,
+          sourceConversation,
+          sourceMessageId,
+          evidenceRef,
+          replaces,
+          scope,
+          expiresAt,
+          note,
+          askedCount,
+        })
         state.ledger.push(created)
         return created
       })
