@@ -165,6 +165,48 @@ test('returns an empty snapshot when state.json does not exist', async (t) => {
   assert.deepEqual(payload.ledger, [])
 })
 
+test('accept-task closes a review_ready task or writes the rework reason back', async (t) => {
+  const { home, route } = await harness(t)
+  await writeState(home, {
+    spaces: {
+      sp_1: {
+        id: 'sp_1',
+        name: 'Demo',
+        status: 'active',
+        tasks: [
+          { id: 'tk_1', title: 'A', status: 'review_ready', doneWhen: ['done'] },
+          { id: 'tk_2', title: 'B', status: 'review_ready', doneWhen: ['done'] },
+        ],
+      },
+    },
+    ledger: [],
+  })
+  const accepted = await call(route, 'POST', '/plugins/dsh-personal-bot/accept-task', undefined, {
+    taskId: 'tk_1',
+    decision: 'accept',
+  })
+  assert.equal(accepted.status, 200)
+  assert.equal(JSON.parse(accepted.body).status, 'closed_verified')
+
+  const reworked = await call(route, 'POST', '/plugins/dsh-personal-bot/accept-task', undefined, {
+    taskId: 'tk_2',
+    decision: 'rework',
+    reason: '首屏还是太慢',
+  })
+  assert.equal(reworked.status, 200)
+  assert.equal(JSON.parse(reworked.body).status, 'rework')
+
+  const state = JSON.parse(await fs.readFile(path.join(home, 'personal-bot', 'state.json'), 'utf8'))
+  assert.equal(state.spaces.sp_1.tasks.find((task) => task.id === 'tk_1').status, 'closed_verified')
+  assert.equal(state.spaces.sp_1.tasks.find((task) => task.id === 'tk_2').reworkReason, '首屏还是太慢')
+
+  const missingReason = await call(route, 'POST', '/plugins/dsh-personal-bot/accept-task', undefined, {
+    taskId: 'tk_1',
+    decision: 'rework',
+  })
+  assert.equal(missingReason.status, 400, 'a change request without a reason is rejected')
+})
+
 test('reports a version/capability handshake and rejects non-POST answer with a structured error', async (t) => {
   const { route } = await harness(t)
   const version = await call(route, 'GET', '/plugins/dsh-personal-bot/version')

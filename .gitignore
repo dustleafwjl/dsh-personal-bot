@@ -11,6 +11,9 @@ PROGRESS.md
 # Draft submission material for external listings (kept on disk, never shipped)
 .submission/
 
+# Read-only reference analysis (not part of the plugin)
+.research/
+
 # Local state, logs, credentials and OS metadata
 *.log
 logs/

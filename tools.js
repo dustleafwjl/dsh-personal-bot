@@ -615,6 +615,9 @@ function createTools(store, ctx) {
       const title = readText(args.title, 'title', { required: true, max: 120 })
       const description = readText(args.description, 'description', { required: true, max: 12000 })
       const doneWhen = readTextList(args.doneWhen, 'doneWhen') ?? []
+      if (doneWhen.length === 0) {
+        throw new Error('doneWhen 必填：写清用户能看见、能验证的完成结果；没有完成标准的任务不能派发。')
+      }
       const agentName = readText(args.agentName, 'agentName', { max: 200 })
       const sessionId = readText(args.sessionId, 'sessionId', { max: 200 })
       const userWords = readText(args.userWords, 'userWords', { max: 4000 })
@@ -922,12 +925,14 @@ function createTools(store, ctx) {
               const openQuestions = (space.brief?.openQuestions ?? []).filter((item) => item.status === 'open')
               if (openQuestions.length > 0) {
                 throw new Error(
-                  `不能带着 ${openQuestions.length} 个 open 待决问题把任务标记 closed_verified；先处理问题或继续等。`,
+                  `不能带着 ${openQuestions.length} 个 open 待决问题把任务提交验收；先处理问题或继续等。`,
                 )
               }
-              task.status = 'closed_verified'
+              // 助手核对通过只代表“可以交给用户验收”，最终关闭必须由用户点击验收通过。
+              task.status = 'review_ready'
             } else if (verdict === 'rework') {
-              task.status = 'running'
+              task.status = 'rework'
+              task.reworkReason = outstandingIssues.join('；')
             }
           }
           task.verifiedAt = record.at

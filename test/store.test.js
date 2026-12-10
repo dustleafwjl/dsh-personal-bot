@@ -223,7 +223,7 @@ test('tasks and verification records stay attached to the space', async (t) => {
   assert.match(list.text, /首屏加载仍偏慢/)
 
   const detail = await call(tools, 'personal_bot_space_get', { spaceId })
-  assert.match(detail.text, /\[closed_verified\] 登录失败排查/)
+  assert.match(detail.text, /\[review_ready\] 登录失败排查/)
 })
 
 test('parseBriefMarkdown ignores non-brief documents', () => {
@@ -633,6 +633,7 @@ test('personal_bot_ask_user records durable questions and gates task closure', a
     spaceId,
     title: '发布',
     description: '发布',
+    doneWhen: ['发布成功且可回滚'],
     sessionId: 'session-1',
   })
   await assert.rejects(
@@ -740,5 +741,14 @@ test('personal_bot_create_session creates a visible workspace session and sends 
         exec,
       ),
     /不要用 personal-bot/,
+  )
+})
+
+test('task_add refuses a task without a doneWhen contract', async (t) => {
+  const { tools } = await harness(t)
+  const spaceId = await createSpace(tools)
+  await assert.rejects(
+    () => call(tools, 'personal_bot_task_add', { spaceId, title: 'x', description: 'y' }),
+    /doneWhen/,
   )
 })

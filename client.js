@@ -98,9 +98,18 @@ const PANEL_NAME_EN = 'Workbench'
       statusTitle: PANEL_NAME_ZH,
       statusSubtitle: '调度视角：谁在跑、卡在哪、等你定什么',
       opening: '正在打开个人助手会话…',
-      launchSubtitle: '你的 Super Agent · 统管所有工作区、项目与会话，不需要选项目',
-      launchPlaceholder: '描述你想让 Personal Bot 做的事…',
-      launchHint: 'Personal Bot 会自己判断在哪个项目执行；发送后创建/继续你的 Personal Bot 会话，历史会保留。',
+      launchPreparing: '正在准备…',
+      launchDescription: '统管工作区与会话的协调者',
+      launchPlaceholder: '说一句话，助手来安排…',
+      example1: '看看 dsh-projdict 现在做到哪了',
+      example2: '把这个项目发布到 npm',
+      example3: '总结今天的进展',
+      loadFailed: '暂时取不到数据',
+      retry: '重试',
+      enterFailed: '无法直接进入对话',
+      enterUnavailable: '当前客户端不支持自动创建会话',
+      assistantWorkspaceMissing: '助手空间尚未准备好',
+      welcomeLead: '我是你的个人助手，说一句话，我来安排。',
       launchSend: '发送',
       launchSending: '发送中…',
       launchError: '发送失败',
@@ -118,6 +127,37 @@ const PANEL_NAME_EN = 'Workbench'
       waitingModel: '等模型/工具',
       waitingDecision: '待决策',
       nothingWaiting: '当前没有待决策事项',
+      handling: '待处理',
+      noHandling: '当前没有待处理事项',
+      draftToComposer: '点击把这条原话填进输入框',
+      draftInserted: '已填入当前输入框，可编辑后再发送',
+      draftUnavailable: '当前会话不可写入输入框',
+      ignore: '忽略',
+      typeDecision: '决策',
+      typeUnanswered: '未答复',
+      typeAccept: '验收',
+      acceptPass: '验收通过',
+      requestRework: '请求修改',
+      reworkPlaceholder: '写清哪里不对、要改成什么；理由会写回任务',
+      submitRework: '提交修改请求',
+      acceptedNotice: '已验收，任务关闭',
+      reworkSentNotice: '已请求修改，理由已写回任务',
+      reworkReasonRequired: '请求修改必须写清理由',
+      taskGoal: '目标',
+      taskDoneWhen: '完成标准',
+      taskSession: '关联会话',
+      taskChecks: '核对记录',
+      taskDeliverables: '交付物',
+      noChecks: '暂无核对记录',
+      waitingAnswer: '等待回答',
+      runningTasks: '运行中任务',
+      nothingRunningTasks: '当前没有运行中的任务',
+      todos: '待办',
+      nothingTodos: '当前没有待办',
+      startTodo: '开始',
+      waitingFor: '等待',
+      pendingAck: '已收到，正在处理',
+      pendingAckQueue: '已收到，正在处理（前面还有 {n} 条）',
       sessionWaitSuffix: ' 待决策',
       openSession: '打开会话',
       settings: '设置',
@@ -141,15 +181,10 @@ const PANEL_NAME_EN = 'Workbench'
       hostChecking: '正在检查后台版本…',
       hostOutdated: '界面与后台版本不一致，请重启应用后再试。',
       hostCapabilities: '内联回复、发布执行、新建会话、按项目问话需要重启后恢复。',
-      history: '历史决策',
-      historyEmpty: '还没有已处理的决策',
       expand: '展开',
       collapse: '收起',
       answerSaved: '已记录回答；这条已移入历史决策。',
       statusOpen: '未决',
-      statusAnswered: '已答',
-      statusShelved: '已搁置',
-      statusExpired: '已过期',
       settingsData: '数据与诊断',
       settingsWorkspace: '助手工作区',
       workspaceDedicated: '使用专属工作区（默认）',
@@ -273,9 +308,18 @@ const PANEL_NAME_EN = 'Workbench'
       statusTitle: PANEL_NAME_EN,
       statusSubtitle: 'Dispatch view: who is running, where it is stuck, what needs your decision',
       opening: 'Opening the Personal Bot session…',
-      launchSubtitle: 'Your Super Agent · manages every workspace, project and session — no project picker',
-      launchPlaceholder: 'Describe what you want Personal Bot to do…',
-      launchHint: 'Personal Bot decides which project to use; sending creates or continues your Personal Bot session and keeps its history.',
+      launchPreparing: 'Preparing…',
+      launchDescription: 'Your coordinator across workspaces.',
+      launchPlaceholder: 'Say what you need; the assistant will plan it…',
+      example1: 'Check how dsh-projdict is doing',
+      example2: 'Publish this project to npm',
+      example3: 'Summarize today\u2019s progress',
+      loadFailed: 'Could not load data.',
+      retry: 'Retry',
+      enterFailed: 'Could not open the conversation',
+      enterUnavailable: 'This client cannot create a session automatically',
+      assistantWorkspaceMissing: 'The assistant workspace is not ready',
+      welcomeLead: 'I am your Personal Bot. Say one line and I will plan it.',
       launchSend: 'Send',
       launchSending: 'Sending…',
       launchError: 'Send failed',
@@ -293,6 +337,37 @@ const PANEL_NAME_EN = 'Workbench'
       waitingModel: 'waiting for model/tool',
       waitingDecision: 'Pending decisions',
       nothingWaiting: 'No pending decisions',
+      handling: 'Handling',
+      noHandling: 'Nothing needs handling',
+      draftToComposer: 'Click to put this quote into the composer',
+      draftInserted: 'Poured into the composer — edit before sending',
+      draftUnavailable: 'This conversation cannot take a draft right now',
+      ignore: 'Ignore',
+      typeDecision: 'Decision',
+      typeUnanswered: 'Unanswered',
+      typeAccept: 'Review',
+      acceptPass: 'Accept',
+      requestRework: 'Request changes',
+      reworkPlaceholder: 'Say what is wrong and what to change; the reason is written back to the task',
+      submitRework: 'Send change request',
+      acceptedNotice: 'Accepted — task closed',
+      reworkSentNotice: 'Change requested — reason written back to the task',
+      reworkReasonRequired: 'A change request needs a reason',
+      taskGoal: 'Goal',
+      taskDoneWhen: 'Done when',
+      taskSession: 'Session',
+      taskChecks: 'Checks',
+      taskDeliverables: 'Deliverables',
+      noChecks: 'No checks recorded yet',
+      waitingAnswer: 'Waiting for an answer',
+      runningTasks: 'Running tasks',
+      nothingRunningTasks: 'No running tasks',
+      todos: 'Todos',
+      nothingTodos: 'No todos',
+      startTodo: 'Start',
+      waitingFor: 'Waiting',
+      pendingAck: 'Received, working on it',
+      pendingAckQueue: 'Received, working on it ({n} ahead)',
       sessionWaitSuffix: ' · pending decision',
       openSession: 'Open session',
       settings: 'Settings',
@@ -316,15 +391,10 @@ const PANEL_NAME_EN = 'Workbench'
       hostChecking: 'Checking the background version…',
       hostOutdated: 'The interface and background version do not match. Restart the app and try again.',
       hostCapabilities: 'Inline replies, release execution, new visible sessions and project questions return after restart.',
-      history: 'Decision history',
-      historyEmpty: 'No resolved decisions yet',
       expand: 'Expand',
       collapse: 'Collapse',
       answerSaved: 'Answer saved; this item moved to decision history.',
       statusOpen: 'open',
-      statusAnswered: 'answered',
-      statusShelved: 'shelved',
-      statusExpired: 'expired',
       settingsData: 'Data and diagnostics',
       settingsWorkspace: 'Assistant workspace',
       workspaceDedicated: 'Use the dedicated workspace (default)',
@@ -591,20 +661,34 @@ const PANEL_NAME_EN = 'Workbench'
 .pb-status-summary{margin:16px 0 0}
 .pb-limits{margin:8px 0 16px;padding-left:18px;color:var(--dsw-alias-label-secondary);font-size:11.5px;line-height:1.6}
 .pb-limits li{margin:4px 0}
-.pb-launch{min-height:calc(100vh - 140px);display:flex;align-items:center;justify-content:center;padding:20px 0;position:relative}
-.pb-launch-top{position:absolute;top:-6px;right:0;display:none;gap:8px;z-index:1}
-.pb-launch-rail{display:none!important}
-.pb-launch-wrap{grid-template-columns:1fr}
+.pb-launch{min-height:calc(100vh - 140px);display:flex;flex-direction:column;align-items:center;justify-content:center;padding:32px 20px;box-sizing:border-box}
+.pb-launch-head{text-align:center;margin:0 0 22px}
+.pb-launch-title{margin:0;font-size:21px;line-height:1.35;font-weight:600;letter-spacing:.01em;color:var(--dsw-alias-label-primary)}
+.pb-launch-desc{margin:6px 0 0;font-size:12.5px;line-height:1.5;color:var(--dsw-alias-label-secondary)}
+.pb-launch-composer{width:min(560px,100%);position:relative}
+.pb-launch-input{width:100%;box-sizing:border-box;min-height:96px;resize:none;border:1px solid var(--dsw-alias-border-l1);border-radius:12px;background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);padding:12px 14px 44px;font:inherit;font-size:12.5px;line-height:1.6}
+.pb-launch-input::placeholder{color:var(--dsw-alias-label-secondary)}
+.pb-launch-input:focus{outline:none;border-color:var(--dsw-alias-border-l2)}
+.pb-launch-actions{position:absolute;right:10px;bottom:10px}
+.pb-launch-send{appearance:none;border:1px solid var(--dsw-alias-border-l1);background:transparent;color:var(--dsw-alias-label-secondary);border-radius:8px;padding:4px 12px;font:inherit;font-size:12.5px;cursor:pointer}
+.pb-launch-send:hover:not(:disabled){color:var(--dsw-alias-label-primary)}
+.pb-launch-send:disabled{opacity:.5;cursor:default}
+.pb-launch-examples{margin-top:16px;display:flex;flex-wrap:wrap;justify-content:center;gap:8px;width:min(620px,100%)}
+.pb-launch-example{appearance:none;border:1px solid var(--dsw-alias-border-l1);background:transparent;color:var(--dsw-alias-label-secondary);border-radius:999px;padding:6px 12px;font:inherit;font-size:12.5px;line-height:1.4;cursor:pointer;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pb-launch-example:hover{color:var(--dsw-alias-label-primary)}
+.pb-launch-status{margin:14px 0 0;display:flex;align-items:center;justify-content:center;gap:8px;font-size:12.5px;line-height:1.5;color:var(--dsw-alias-label-secondary);text-align:center}
+.pb-launch-retry{appearance:none;border:0;background:transparent;padding:0;font:inherit;font-size:12.5px;color:var(--dsw-alias-label-primary);text-decoration:underline;cursor:pointer}
+.pb-launch-loading{min-height:calc(100vh - 140px);display:flex;align-items:center;justify-content:center;font-size:12.5px;color:var(--dsw-alias-label-secondary)}
+.pb-launch-reason{margin-top:10px}
+.pb-welcome{width:min(520px,100%);margin:16px auto 0;text-align:center}
+.pb-welcome-lead{margin:0 0 10px;font-size:12.5px;line-height:1.5;color:var(--dsw-alias-label-secondary)}
+.pb-welcome-examples{display:flex;flex-wrap:wrap;justify-content:center;gap:8px}
 .pb-drawer{height:100%;min-height:0;overflow-y:auto;box-sizing:border-box;padding:14px 16px;background:transparent;color:var(--dsw-alias-label-primary);font-size:12.5px}
 .pb-drawer-head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding-bottom:10px;border-bottom:1px solid var(--dsw-alias-border-l1)}
 .pb-drawer-head h2{margin:0;font-size:12px;font-weight:600}
 .pb-drawer-actions{display:flex;align-items:center;gap:2px}
 .pb-drawer-action{appearance:none;border:0;background:transparent;color:var(--dsw-alias-label-secondary);font-size:14px;line-height:1;cursor:pointer;padding:4px 5px;border-radius:6px}
 .pb-drawer-action:hover,.pb-drawer-action.is-active{color:var(--dsw-alias-label-primary);background:var(--dsw-alias-bg-layer-2)}
-.pb-drawer-summary{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin:12px 0 2px}
-.pb-drawer-summary div{display:flex;flex-direction:column;gap:2px}
-.pb-drawer-summary b{font-size:17px;font-weight:600;line-height:1.1}
-.pb-drawer-summary span{color:var(--dsw-alias-label-secondary);font-size:12px;line-height:1.3}
 .pb-drawer-section{margin-top:16px}
 .pb-drawer-section h3{margin:0 0 2px;padding-bottom:6px;border-bottom:1px solid var(--dsw-alias-border-l1);font-size:12px;font-weight:600;color:var(--dsw-alias-label-primary)}
 .pb-drawer-row{display:flex;align-items:center;gap:8px;width:100%;box-sizing:border-box;padding:9px 0;border:0;border-bottom:1px solid var(--dsw-alias-border-l1);background:transparent;font:inherit;text-align:left;color:inherit}
@@ -625,15 +709,6 @@ button.pb-drawer-row:hover .pb-drawer-row-main strong{color:var(--dsw-alias-bran
 .pb-drawer-question{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;line-height:1.5;word-break:break-word}
 .pb-drawer-question.is-expanded{display:block;-webkit-line-clamp:unset}
 .pb-drawer-space{display:block;margin-top:3px;color:var(--dsw-alias-label-tertiary);font-size:11px}
-.pb-drawer-history-toggle{display:flex;align-items:center;justify-content:space-between;width:100%;border:0;border-bottom:1px solid var(--dsw-alias-border-l1);background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;font-size:12px;padding:0 0 6px;cursor:pointer}
-.pb-drawer-history-row{padding:9px 0;border-bottom:1px solid var(--dsw-alias-border-l1)}
-.pb-drawer-history-row:last-child{border-bottom:0}
-.pb-drawer-history-head{display:flex;align-items:flex-start;gap:8px;justify-content:space-between}
-.pb-drawer-history-question{font-size:12.5px;line-height:1.5;word-break:break-word}
-.pb-drawer-history-status{flex:0 0 auto;color:var(--dsw-alias-label-tertiary);font-size:11px;border:1px solid var(--dsw-alias-border-l1);border-radius:999px;padding:1px 6px}
-.pb-drawer-history-meta{display:flex;gap:10px;margin-top:4px;color:var(--dsw-alias-label-tertiary);font-size:11px}
-.pb-drawer-history-answer{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;margin-top:4px;color:var(--dsw-alias-label-secondary);font-size:12px;line-height:1.5;white-space:pre-wrap;word-break:break-word}
-.pb-drawer-history-answer.is-expanded{display:block;-webkit-line-clamp:unset}
 .pb-modal-backdrop{position:fixed;inset:0;z-index:80;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.45);padding:24px}
 .pb-modal{width:min(520px,calc(100vw - 32px));max-height:min(720px,calc(100vh - 48px));overflow:auto;background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);border:1px solid var(--dsw-alias-border-l1);border-radius:12px;box-shadow:0 18px 60px rgba(0,0,0,.35);padding:16px 18px}
 .pb-modal-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding-bottom:8px;border-bottom:1px solid var(--dsw-alias-border-l1)}
@@ -645,6 +720,14 @@ button.pb-drawer-row:hover .pb-drawer-row-main strong{color:var(--dsw-alias-bran
 .pb-drawer-error{margin:6px 0 0;color:var(--dsw-alias-label-secondary);font-size:12px;line-height:1.5}
 .pb-drawer-wait{border-bottom:1px solid var(--dsw-alias-border-l1)}
 .pb-drawer-wait:last-child{border-bottom:0}
+.pb-drawer-pair{padding:6px 0;border-bottom:1px solid var(--dsw-alias-border-l1)}
+.pb-drawer-pair:last-child{border-bottom:0}
+.pb-drawer-pair-q{margin:0;font-size:12.5px;line-height:1.45;color:var(--dsw-alias-label-primary)}
+.pb-drawer-pair-q b{font-weight:600}
+.pb-drawer-pair-a{margin:2px 0 0;font-size:12.5px;line-height:1.45;color:var(--dsw-alias-label-secondary)}
+.pb-drawer-pair-batch{margin:0 0 2px;font-size:11px;color:var(--dsw-alias-label-secondary)}
+.pb-drawer-todo .pb-drawer-text-button{white-space:nowrap}
+.pb-composer-ack{font-size:12.5px;line-height:1.4;color:var(--dsw-alias-label-secondary);padding:2px 4px;text-align:center;width:100%;box-sizing:border-box}
 .pb-drawer-wait .pb-drawer-row{border-bottom:0}
 .pb-drawer-row-actions{display:flex;align-items:center;gap:8px;flex:0 0 auto}
 .pb-drawer-reply{padding:0 0 10px;display:flex;flex-direction:column;gap:8px}
@@ -663,8 +746,79 @@ button.pb-drawer-row:hover .pb-drawer-row-main strong{color:var(--dsw-alias-bran
 .pb-drawer-text-button{appearance:none;border:0;background:transparent;color:var(--dsw-alias-brand-primary);font:inherit;font-size:12px;cursor:pointer;padding:2px 0}
 .pb-drawer-text-button:disabled{color:var(--dsw-alias-label-tertiary);cursor:default}
 .pb-drawer-path{display:block;margin:4px 0 0;color:var(--dsw-alias-label-secondary);font-size:12px;word-break:break-all;line-height:1.5}@media (max-width:900px){.pb-ws-grid{grid-template-columns:1fr}}
-@media (max-width:980px){.pb-launch-wrap{grid-template-columns:1fr}.pb-launch-rail{display:none}}
+@media (max-width:980px){.pb-inner{width:calc(100% - 40px)}}
 @media (max-width:760px){.pb-inner{width:calc(100% - 32px)}.pb-stats{grid-template-columns:repeat(2,minmax(0,1fr))}.pb-sections{grid-template-columns:1fr}.pb-space-side{display:none}.pb-session-meta{display:none}.pb-command-row{align-items:stretch}.pb-command-left{flex-wrap:wrap}.pb-select{max-width:100%}}
+@media (max-width:700px){.pb-launch-title{font-size:18px}.pb-launch-head{margin-bottom:18px}.pb-launch-examples{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));width:min(420px,100%)}.pb-launch-example{white-space:normal;text-align:center;min-width:0;width:100%;overflow-wrap:anywhere}}
+/* Workbench v2 — 4px grid, three type levels, one shape per entry class. */
+.pb-drawer{--pb-wb-pad:12px;--pb-wb-in:8px;--pb-wb-item:10px;--pb-wb-section:20px;padding:16px var(--pb-wb-pad)}
+.pb-drawer-section{margin-top:var(--pb-wb-section)}
+.pb-drawer-section h3{display:flex;align-items:center;gap:6px;margin:0 0 8px;padding:0;border:0;font-size:12px;font-weight:600;line-height:1.3;color:var(--dsw-alias-label-primary)}
+.pb-wb-count{display:inline-flex;align-items:center;justify-content:center;min-width:16px;height:16px;padding:0 5px;border-radius:999px;background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-secondary);font-size:11px;font-weight:500;line-height:1}
+.pb-wb-item{display:flex;align-items:flex-start;gap:var(--pb-wb-in);width:100%;box-sizing:border-box;padding:var(--pb-wb-in);margin:0;border:0;border-radius:6px;background:transparent;color:inherit;font:inherit;text-align:left;min-width:0}
+.pb-wb-item + .pb-wb-item{margin-top:var(--pb-wb-item)}
+button.pb-wb-item{cursor:pointer}
+.pb-wb-item:hover{background:var(--dsw-alias-bg-layer-2)}
+.pb-wb-dot{width:8px;height:8px;flex:0 0 auto;margin-top:5px;border-radius:50%;background:#3fb950}
+.pb-wb-dot.is-waiting{background:#d29922}
+.pb-wb-main{display:flex;flex-direction:column;gap:2px;flex:1 1 auto;min-width:0}
+.pb-wb-title{font-size:12.5px;font-weight:500;line-height:1.35;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pb-wb-sub{font-size:11px;line-height:1.4;color:var(--dsw-alias-label-secondary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pb-wb-meta{flex:0 0 auto;font-size:11px;line-height:1.4;color:var(--dsw-alias-label-secondary);white-space:nowrap;padding-top:2px}
+.pb-wb-meta.is-overdue{color:#d29922}
+.pb-wb-num{flex:0 0 auto;font-size:11px;line-height:1.5;color:var(--dsw-alias-label-tertiary)}
+.pb-drawer-empty{margin:0;padding:4px 0;color:var(--dsw-alias-label-tertiary);font-size:11px;line-height:1.5;text-align:center}
+.pb-wb-clamp{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;word-break:break-word;font-size:12.5px;line-height:1.45}
+.pb-wb-clamp.is-expanded{display:block;-webkit-line-clamp:unset;white-space:pre-wrap}
+.pb-wb-pending .pb-wb-main{gap:0}
+.pb-wb-pending-text{display:flex;align-items:flex-start;gap:6px;min-width:0}
+.pb-wb-pending-text .pb-wb-clamp{flex:1 1 auto;min-width:0}
+.pb-wb-q{flex:1 1 auto;min-width:0;font-size:12.5px;line-height:1.4;color:var(--dsw-alias-label-primary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pb-wb-q.is-expanded{white-space:normal;word-break:break-word}
+.pb-wb-a{flex:1 1 auto;min-width:0;font-size:12.5px;line-height:1.4;color:var(--dsw-alias-label-secondary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pb-wb-a.is-expanded{white-space:normal;word-break:break-word}
+.pb-wb-arrow{flex:0 0 auto;font-size:11px;line-height:1.4;color:var(--dsw-alias-label-tertiary)}
+.pb-wb-batch{font-size:11px;line-height:1.4;color:var(--dsw-alias-label-tertiary)}
+.pb-wb-todo{align-items:center}
+.pb-wb-todo-text{flex:1 1 auto;min-width:0;font-size:12.5px;line-height:1.4;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pb-wb-start{flex:0 0 auto;border:0;background:none;padding:0;font:inherit;font-size:11px;line-height:1.4;color:var(--dsw-alias-brand-primary);cursor:pointer}
+.pb-wb-start:disabled{color:var(--dsw-alias-label-tertiary);cursor:default}
+.pb-wb-tag{display:inline-flex;align-items:center;height:16px;padding:0 5px;border-radius:4px;font-size:10.5px;line-height:1;flex:0 0 auto;margin-top:2px;background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-secondary)}
+.pb-wb-tag.is-decision{color:#d29922}
+.pb-wb-tag.is-unanswered{color:var(--dsw-alias-brand-primary)}
+.pb-wb-tag.is-accept{color:#3fb950}
+.pb-wb-q-toggle{appearance:none;border:0;background:none;padding:0;margin:0;font:inherit;color:inherit;text-align:left;cursor:pointer;min-width:0;display:block;width:100%}
+.pb-wb-row-actions{display:flex;align-items:center;gap:6px;flex:0 0 auto;flex-wrap:wrap}
+.pb-wb-pending{cursor:pointer}
+.pb-wb-pending .pb-wb-text{cursor:pointer}
+.pb-drawer{container-type:inline-size}
+.pb-wb-text{appearance:none;border:0;background:none;padding:0;font:inherit;font-size:11px;line-height:1.4;color:var(--dsw-alias-brand-primary);cursor:pointer;white-space:nowrap;min-width:72px;text-align:center}
+.pb-wb-text:disabled{color:var(--dsw-alias-label-tertiary);cursor:default}
+.pb-wb-accept{flex-wrap:wrap;align-items:flex-start}
+.pb-wb-accept .pb-wb-main{flex:1 1 150px}
+.pb-wb-accept-detail{display:flex;flex-direction:column;gap:2px;margin-top:4px;font-size:11px;line-height:1.5;color:var(--dsw-alias-label-secondary);word-break:break-word}
+.pb-wb-accept-detail p{margin:0}
+.pb-wb-accept-detail b{color:var(--dsw-alias-label-primary);font-weight:600}
+.pb-wb-accept-btn{appearance:none;border:1px solid var(--dsw-alias-brand-primary);background:var(--dsw-alias-brand-primary);color:var(--dsw-alias-bg-layer-1);border-radius:5px;padding:2px 8px;font:inherit;font-size:11px;line-height:1.4;cursor:pointer;white-space:nowrap;min-width:88px;text-align:center}
+.pb-wb-accept-btn:disabled{opacity:.5;cursor:default}
+.pb-wb-rework{width:100%;display:flex;flex-direction:column;gap:6px;margin-top:6px;flex-basis:100%}
+.pb-wb-rework textarea{width:100%;box-sizing:border-box;resize:vertical;min-height:48px;background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-primary);border:1px solid var(--dsw-alias-border-l1);border-radius:6px;padding:6px 8px;font:inherit;font-size:11.5px;line-height:1.5}
+.pb-wb-rework-actions{display:flex;gap:6px}
+.pb-wb-link{appearance:none;border:0;background:none;padding:0;font:inherit;color:var(--dsw-alias-brand-primary);cursor:pointer;word-break:break-all;text-align:left}
+/* Unified two-part rows: content block on top, actions block underneath. Never overlay. */
+.pb-wb-row{align-items:flex-start}
+.pb-wb-body{display:flex;flex-direction:column;gap:6px;flex:1 1 auto;min-width:0}
+.pb-wb-content{appearance:none;border:0;background:none;padding:0;margin:0;font:inherit;color:inherit;text-align:left;display:flex;flex-direction:column;gap:2px;min-width:0;width:100%;cursor:pointer}
+.pb-wb-desc{font-size:11px;line-height:1.5;color:var(--dsw-alias-label-secondary);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;word-break:break-word;overflow-wrap:anywhere;white-space:normal}
+.pb-wb-desc.is-expanded{display:block;-webkit-line-clamp:unset}
+.pb-wb-actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px;justify-content:flex-end;width:100%;min-width:0}
+.pb-wb-actions .pb-wb-meta{margin-right:auto;padding-top:0}
+.pb-wb-actions .pb-wb-text{min-width:72px;text-align:center}
+.pb-wb-actions .pb-wb-accept-btn{min-width:88px;text-align:center}
+@container (max-width: 340px){.pb-wb-actions{flex-direction:column;align-items:stretch}.pb-wb-actions > *{width:100%;min-width:0;text-align:center}.pb-wb-actions .pb-wb-meta{margin-right:0;text-align:left}}
+.pb-wb-pending .pb-wb-content{flex-direction:column;align-items:stretch}
+.pb-wb-pending-text{display:flex;align-items:flex-start;gap:6px;min-width:0;width:100%}
+.pb-wb-pending-text .pb-wb-desc{flex:1 1 auto;min-width:0}
+
 `
 
     /* ---------------------------------------------------------------- */
@@ -1428,6 +1582,8 @@ button.pb-drawer-row:hover .pb-drawer-row-main strong{color:var(--dsw-alias-bran
 
     let translate
     let startPersonalChatAction
+    let ensurePersonalSessionAction
+    let insertDraftAction
     let openSessionAction
     let showLauncherAction
     let openStatusAction
@@ -1478,6 +1634,25 @@ button.pb-drawer-row:hover .pb-drawer-row-main strong{color:var(--dsw-alias-bran
       }
     }
 
+    const IGNORED_QUESTIONS_KEY = 'personal-bot.ignored-questions'
+
+    function readIgnoredQuestions() {
+      try {
+        const parsed = JSON.parse(localStorage.getItem(IGNORED_QUESTIONS_KEY) ?? '[]')
+        return new Set(Array.isArray(parsed) ? parsed.map(String) : [])
+      } catch {
+        return new Set()
+      }
+    }
+
+    function storeIgnoredQuestions(ignored) {
+      try {
+        localStorage.setItem(IGNORED_QUESTIONS_KEY, JSON.stringify([...ignored]))
+      } catch {
+        /* storage can be unavailable */
+      }
+    }
+
     function MemoryIcon({ size = 16, active = false }) {
       return h(
         'svg',
@@ -1520,7 +1695,6 @@ button.pb-drawer-row:hover .pb-drawer-row-main strong{color:var(--dsw-alias-bran
       const hours = Math.floor(minutes / 60)
       return `${hours}h ${minutes % 60}m`
     }
-
     function StatusDrawerTitle(props = {}) {
       const t = typeof props.t === 'function' ? props.t : (key) => en[key] ?? key
       return h('span', null, t('statusNav'))
@@ -1561,10 +1735,15 @@ button.pb-drawer-row:hover .pb-drawer-row-main strong{color:var(--dsw-alias-bran
       const [workspaceId, setWorkspaceId] = React.useState(readWorkspaceId)
       const [workspaceError, setWorkspaceError] = React.useState(null)
       const [workspaceSaving, setWorkspaceSaving] = React.useState(false)
-      const [historyOpen, setHistoryOpen] = React.useState(false)
       const [expandedQuestions, setExpandedQuestions] = React.useState(() => new Set())
-      const [expandedAnswers, setExpandedAnswers] = React.useState(() => new Set())
+      const [ignoredQuestions, setIgnoredQuestions] = React.useState(() => readIgnoredQuestions())
+      const [acceptOpen, setAcceptOpen] = React.useState(() => new Set())
+      const [reworkKey, setReworkKey] = React.useState(null)
+      const [reworkText, setReworkText] = React.useState('')
+      const [acceptBusy, setAcceptBusy] = React.useState(false)
+      const [acceptNotice, setAcceptNotice] = React.useState(null)
       const [hostState, setHostState] = React.useState('checking')
+      const [pairsData, setPairsData] = React.useState(null)
       React.useEffect(() => {
         let cancelled = false
         fetch(HOST_INFO_ROUTE, { cache: 'no-store', headers: { accept: 'application/json' } })
@@ -1588,6 +1767,28 @@ button.pb-drawer-row:hover .pb-drawer-row-main strong{color:var(--dsw-alias-bran
           cancelled = true
         }
       }, [])
+      const pairsSessionId = props.sessionId || readStoredSession() || inventory.personal?.[0]?.id || ''
+      React.useEffect(() => {
+        if (!pairsSessionId) return undefined
+        let cancelled = false
+        const load = () => {
+          fetch(`/plugins/dsh-personal-bot/pairs?sessionId=${encodeURIComponent(pairsSessionId)}`, {
+            cache: 'no-store',
+            headers: { accept: 'application/json' },
+          })
+            .then((response) => (response.ok ? response.json() : null))
+            .then((value) => {
+              if (!cancelled && value?.ok === true) setPairsData(value)
+            })
+            .catch(() => {})
+        }
+        load()
+        const timer = setInterval(load, 5000)
+        return () => {
+          cancelled = true
+          clearInterval(timer)
+        }
+      }, [pairsSessionId])
       const spaces = (data?.spaces ?? []).filter((space) => space.status === 'active')
       const running = inventory.sessions.filter(
         (session) => session.status?.running ?? session.running,
@@ -1625,21 +1826,34 @@ button.pb-drawer-row:hover .pb-drawer-row-main strong{color:var(--dsw-alias-bran
         })),
         ...questions,
       ]
-      const history = []
+      const runningTasks = []
+      const todos = []
       for (const space of spaces) {
-        for (const question of space.brief?.openQuestions ?? []) {
-          if (question.status === 'open') continue
-          history.push({
-            key: `${space.id}:${question.id ?? question.question}`,
-            space: space.name,
-            question: question.question,
-            status: question.status,
-            answer: question.answer || question.reason || '',
-            at: question.answeredAt ?? question.lastAskedAt ?? space.updatedAt ?? '',
-          })
+        for (const task of Array.isArray(space.tasks) ? space.tasks : []) {
+          if (!task || typeof task !== 'object') continue
+          if (task.status === 'running') {
+            runningTasks.push({
+              key: `task:${task.id ?? task.title}`,
+              title: task.title || t('noSessionTitle'),
+              space: space.name,
+              sessionId: task.sessionId,
+            })
+          } else if (task.status === 'queued') {
+            todos.push({
+              key: `task:${task.id ?? task.title}`,
+              title: task.title || t('noSessionTitle'),
+              space: space.name,
+            })
+          }
+        }
+        for (const step of space.brief?.nextSteps ?? []) {
+          const text = typeof step === 'string' ? step : step?.text
+          if (!text) continue
+          todos.push({ key: `todo:${space.id}:${text}`, title: text, space: space.name })
         }
       }
-      history.sort((left, right) => String(right.at).localeCompare(String(left.at)))
+      const taskSessionIds = new Set(runningTasks.map((task) => task.sessionId).filter(Boolean))
+      const runningSessions = running.filter((session) => !taskSessionIds.has(session.id))
       const toggleSet = (setter, key) => {
         setter((current) => {
           const next = new Set(current)
@@ -1648,6 +1862,20 @@ button.pb-drawer-row:hover .pb-drawer-row-main strong{color:var(--dsw-alias-bran
           return next
         })
       }
+      /** Waiting duration for a question; questions older than five minutes flag as overdue. */
+      const waitOf = (at) => {
+        if (!at) return null
+        const ms = Date.now() - new Date(at).getTime()
+        if (!Number.isFinite(ms) || ms < 0) return null
+        return { ms, label: `${t('waitingFor')} ${fmtElapsed(ms)}`, overdue: ms > 5 * 60 * 1000 }
+      }
+      const sectionHead = (title, count, badge) =>
+        h(
+          'h3',
+          null,
+          title,
+          h('span', { className: 'pb-wb-count' }, String(Number.isFinite(count) ? count : badge ?? '')),
+        )
       const openSession = (sessionId) => {
         if (sessionId && typeof props.openSession === 'function') props.openSession(sessionId)
       }
@@ -1946,6 +2174,72 @@ button.pb-drawer-row:hover .pb-drawer-row-main strong{color:var(--dsw-alias-bran
     )
       : null
 
+      const pendingQuestions = (pairsData?.pending ?? [])
+        .flatMap((pair) => (pair.questions ?? []).map((question) => ({ key: String(question.id), question })))
+        .filter((entry) => !ignoredQuestions.has(entry.key))
+      const reviewTasks = []
+      for (const space of spaces) {
+        for (const task of Array.isArray(space.tasks) ? space.tasks : []) {
+          if (task && task.status === 'review_ready') reviewTasks.push({ key: 'accept:' + task.id, task, space })
+        }
+      }
+      const handlingTotal = waiting.length + pendingQuestions.length + reviewTasks.length
+      const ignoreQuestion = (question) => {
+        setIgnoredQuestions((current) => {
+          const next = new Set(current)
+          next.add(String(question.id))
+          storeIgnoredQuestions(next)
+          return next
+        })
+      }
+      const draftQuestion = (question) => {
+        if (!pairsSessionId || typeof props.insertDraft !== 'function') {
+          setAcceptNotice(t('draftUnavailable'))
+          return
+        }
+        props.insertDraft(pairsSessionId, question.text)
+        setAcceptNotice(t('draftInserted'))
+      }
+      const submitAcceptance = async (task, decision) => {
+        const reason = decision === 'rework' ? reworkText.trim() : ''
+        if (decision === 'rework' && !reason) {
+          setAcceptNotice(t('reworkReasonRequired'))
+          return
+        }
+        setAcceptBusy(true)
+        setAcceptNotice(null)
+        try {
+          const response = await fetch('/plugins/dsh-personal-bot/accept-task', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ taskId: task.id, decision, reason }),
+          })
+          const result = await response.json().catch(() => ({}))
+          if (!response.ok || result.ok !== true) throw new Error(result.error || 'HTTP ' + response.status)
+          setAcceptNotice(decision === 'accept' ? t('acceptedNotice') : t('reworkSentNotice'))
+          setReworkKey(null)
+          setReworkText('')
+        } catch (error) {
+          setAcceptNotice(String(error?.message ?? error))
+        } finally {
+          setAcceptBusy(false)
+        }
+      }
+
+      const rowShell = (key, tag, tagClass, content, actions, extra) =>
+        h(
+          'div',
+          { key, className: 'pb-wb-item pb-wb-row' + (tagClass ? ' ' + tagClass : '') },
+          tag ? h('span', { className: 'pb-wb-tag ' + tagClass }, tag) : null,
+          h(
+            'div',
+            { className: 'pb-wb-body' },
+            content,
+            actions && actions.length ? h('div', { className: 'pb-wb-actions' }, actions) : null,
+            extra ? extra : null,
+          ),
+        )
+
       return h(
         'div',
         { className: 'pb-drawer' },
@@ -1961,121 +2255,129 @@ button.pb-drawer-row:hover .pb-drawer-row-main strong{color:var(--dsw-alias-bran
             )
           : null,
         h(
-          'div',
-          { className: 'pb-drawer-summary' },
-          h('div', null, h('b', null, String(running.length)), h('span', null, t('railRunning'))),
-          h('div', null, h('b', null, String(spaces.length)), h('span', null, t('railSpaces'))),
-          h('div', null, h('b', null, String(waiting.length)), h('span', null, t('railWaiting'))),
-        ),
-        h(
           'section',
           { className: 'pb-drawer-section' },
-          h('h3', null, t('runningNow')),
-          running.length === 0
-            ? h('p', { className: 'pb-drawer-empty' }, t('nothingRunning'))
-            : running.map((session) => {
-                const started = session.status?.startedAt ?? session.updatedAt ?? Date.now()
-                return h(
-                  'button',
-                  {
-                    key: session.id,
-                    type: 'button',
-                    className: 'pb-drawer-row',
-                    onClick: () => openSession(session.id),
-                  },
-                  h('span', {
-                    className: `pb-drawer-dot${session.status?.pendingInteraction ? ' is-waiting' : ' is-running'}`,
-                  }),
+          sectionHead(t('runningTasks'), runningTasks.length + runningSessions.length),
+          runningTasks.length === 0 && runningSessions.length === 0
+            ? h('p', { className: 'pb-drawer-empty' }, t('nothingRunningTasks'))
+            : [
+                ...runningTasks.map((task) =>
                   h(
-                    'span',
-                    { className: 'pb-drawer-row-main' },
-                    h('strong', null, session.workspace?.title || t('ungrouped')),
-                    h('span', null, session.title || session.displayTitle || t('noSessionTitle')),
+                    'button',
+                    {
+                      key: task.key,
+                      type: 'button',
+                      className: 'pb-wb-item pb-wb-run',
+                      disabled: !task.sessionId,
+                      onClick: () => {
+                        if (task.sessionId) openSession(task.sessionId)
+                      },
+                    },
+                    h('span', { className: 'pb-wb-dot' }),
+                    h(
+                      'span',
+                      { className: 'pb-wb-main' },
+                      h('span', { className: 'pb-wb-title' }, task.space),
+                      h('span', { className: 'pb-wb-sub' }, task.title),
+                    ),
+                    task.startedAt
+                      ? h(
+                          'span',
+                          { className: 'pb-wb-meta' },
+                          fmtElapsed(Date.now() - Number(task.startedAt)),
+                        )
+                      : null,
                   ),
-                  h('span', { className: 'pb-drawer-duration' }, fmtElapsed(Date.now() - started)),
-                )
-              }),
-        ),
-        h(
-          'section',
-          { className: 'pb-drawer-section' },
-          h('h3', null, t('waitingDecision')),
-          replyError ? h('p', { className: 'pb-drawer-error' }, replyError) : null,
-          replyNotice ? h('p', { className: 'pb-drawer-success' }, replyNotice) : null,
-          waiting.length === 0
-            ? h('p', { className: 'pb-drawer-empty' }, t('nothingWaiting'))
-            : waiting.map((item) => {
-                if (item.kind === 'session') {
+                ),
+                ...runningSessions.map((session) => {
+                  const started = session.status?.startedAt ?? session.updatedAt ?? Date.now()
                   return h(
                     'button',
                     {
-                      key: item.key,
+                      key: session.id,
                       type: 'button',
-                      className: 'pb-drawer-row',
-                      onClick: () => openSession(item.sessionId),
+                      className: 'pb-wb-item pb-wb-run',
+                      onClick: () => openSession(session.id),
                     },
-                    h('span', { className: 'pb-drawer-dot is-waiting' }),
+                    h('span', {
+                      className: `pb-wb-dot${session.status?.pendingInteraction ? ' is-waiting' : ''}`,
+                    }),
                     h(
                       'span',
-                      { className: 'pb-drawer-row-main' },
-                      h('strong', null, item.space),
-                      h('span', null, item.text),
+                      { className: 'pb-wb-main' },
+                      h('span', { className: 'pb-wb-title' }, session.workspace?.title || t('ungrouped')),
+                      h('span', { className: 'pb-wb-sub' }, session.title || session.displayTitle || t('noSessionTitle')),
                     ),
-                    h('span', { className: 'pb-drawer-duration' }, '→'),
+                    h('span', { className: 'pb-wb-meta' }, fmtElapsed(Date.now() - started)),
                   )
-                }
-                return h(
-                  'div',
-                  { key: item.key, className: 'pb-drawer-wait' },
-                  h(
-                    'div',
-                    { className: 'pb-drawer-row' },
-                    h('span', { className: 'pb-drawer-dot is-waiting' }),
-                    h(
-                      'span',
-                      { className: 'pb-drawer-row-main' },
-                      h(
-                        'span',
-                        {
-                          className: `pb-drawer-question${expandedQuestions.has(item.key) ? ' is-expanded' : ''}`,
-                          title: item.text,
-                        },
-                        item.text,
-                      ),
-                      h('span', { className: 'pb-drawer-space' }, item.space),
-                    ),
-                    h(
-                      'span',
-                      { className: 'pb-drawer-row-actions' },
-                      item.text.length > 40
-                        ? h(
-                            'button',
-                            {
-                              type: 'button',
-                              className: 'pb-drawer-text-button',
-                              onClick: () => toggleSet(setExpandedQuestions, item.key),
-                            },
-                            expandedQuestions.has(item.key) ? t('collapse') : t('expand'),
-                          )
-                        : null,
-                      item.sessionId
-                        ? h(
-                            'button',
-                            {
-                              type: 'button',
-                              className: 'pb-drawer-text-button',
-                              onClick: () => openSession(item.sessionId),
-                            },
-                            t('openSession'),
-                          )
-                        : null,
+                }),
+              ],
+        ),﻿        h(
+          'section',
+          { className: 'pb-drawer-section' },
+          sectionHead(t('handling'), handlingTotal),
+          replyError ? h('p', { className: 'pb-drawer-error' }, replyError) : null,
+          replyNotice ? h('p', { className: 'pb-drawer-success' }, replyNotice) : null,
+          acceptNotice ? h('p', { className: 'pb-drawer-success' }, acceptNotice) : null,
+          handlingTotal === 0
+            ? h('p', { className: 'pb-drawer-empty' }, t('noHandling'))
+            : [
+                ...waiting.map((item) => {
+                  if (item.kind === 'session') {
+                    return rowShell(
+                      item.key,
+                      t('typeDecision'),
+                      'is-decision',
                       h(
                         'button',
                         {
                           type: 'button',
-                          className: 'pb-drawer-text-button',
+                          className: 'pb-wb-content',
+                          onClick: () => openSession(item.sessionId),
+                        },
+                        h('span', { className: 'pb-wb-title' }, item.space),
+                        h('span', { className: 'pb-wb-desc' }, item.text),
+                      ),
+                      [
+                        h(
+                          'button',
+                          { type: 'button', className: 'pb-wb-text', onClick: () => openSession(item.sessionId) },
+                          t('openSession'),
+                        ),
+                      ],
+                    )
+                  }
+                  const expanded = expandedQuestions.has(item.key)
+                  return rowShell(
+                    item.key,
+                    t('typeDecision'),
+                    'is-decision',
+                    h(
+                      'button',
+                      {
+                        type: 'button',
+                        className: 'pb-wb-content',
+                        onClick: () => toggleSet(setExpandedQuestions, item.key),
+                      },
+                      h('span', { className: 'pb-wb-title' }, item.space),
+                      h('span', { className: 'pb-wb-desc' + (expanded ? ' is-expanded' : '') }, item.text),
+                    ),
+                    [
+                      h(
+                        'button',
+                        {
+                          type: 'button',
+                          className: 'pb-wb-text',
+                          onClick: () => toggleSet(setExpandedQuestions, item.key),
+                        },
+                        expanded ? t('collapse') : t('expand'),
+                      ),
+                      h(
+                        'button',
+                        {
+                          type: 'button',
+                          className: 'pb-wb-text',
                           disabled: hostState !== 'ready',
-                          title: hostState === 'ready' ? undefined : t('hostOutdated'),
                           onClick: () => {
                             setReplyKey((current) => (current === item.key ? null : item.key))
                             setReplyText('')
@@ -2085,110 +2387,228 @@ button.pb-drawer-row:hover .pb-drawer-row-main strong{color:var(--dsw-alias-bran
                         },
                         replyKey === item.key ? t('cancel') : t('reply'),
                       ),
-                    ),
-                  ),
-                  replyKey === item.key
-                    ? h(
-                        'div',
-                        { className: 'pb-drawer-reply' },
-                        h('textarea', {
-                          rows: 3,
-                          value: replyText,
-                          placeholder: t('replyPlaceholder'),
-                          disabled: replyBusy || hostState !== 'ready',
-                          onChange: (event) => setReplyText(event.target.value),
-                        }),
-                        h(
-                          'div',
-                          { className: 'pb-drawer-reply-actions' },
-                          h(
-                            'button',
-                            {
-                              type: 'button',
-                              className: 'pb-drawer-submit',
-                              disabled: replyBusy || !replyText.trim() || hostState !== 'ready',
-                              onClick: () => submitAnswer(item),
-                            },
-                            t('submit'),
-                          ),
-                          h(
-                            'button',
-                            {
-                              type: 'button',
-                              className: 'pb-drawer-text-button',
-                              onClick: () => {
-                                setReplyKey(null)
-                                setReplyText('')
-                              },
-                            },
-                            t('cancel'),
-                          ),
-                        ),
-                      )
-                    : null,
-                )
-              }),
-        ),
-        h(
-          'section',
-          { className: 'pb-drawer-section pb-drawer-history' },
-          h(
-            'button',
-            {
-              type: 'button',
-              className: 'pb-drawer-history-toggle',
-              onClick: () => setHistoryOpen((value) => !value),
-            },
-            `${t('history')}${history.length ? ` (${history.length})` : ''}`,
-            h('span', null, historyOpen ? '▾' : '▸'),
-          ),
-          historyOpen
-            ? history.length === 0
-              ? h('p', { className: 'pb-drawer-empty' }, t('historyEmpty'))
-              : history.map((item) => {
-                  const answerKey = `history:${item.key}`
-                  const expanded = expandedAnswers.has(answerKey)
-                  const statusLabel =
-                    item.status === 'answered'
-                      ? t('statusAnswered')
-                      : item.status === 'shelved'
-                        ? t('statusShelved')
-                        : item.status === 'expired'
-                          ? t('statusExpired')
-                          : item.status
-                  return h(
-                    'div',
-                    { key: item.key, className: 'pb-drawer-history-row' },
-                    h('div', { className: 'pb-drawer-history-head' },
-                      h('span', { className: 'pb-drawer-history-question', title: item.question }, item.question),
-                      h('span', { className: 'pb-drawer-history-status' }, statusLabel),
-                    ),
-                    h('div', { className: 'pb-drawer-history-meta' },
-                      h('span', null, item.space),
-                      h('span', null, String(item.at).replace('T', ' ').slice(0, 16)),
-                    ),
-                    h(
-                      'div',
-                      {
-                        className: `pb-drawer-history-answer${expanded ? ' is-expanded' : ''}`,
-                      },
-                      item.answer || '—',
-                    ),
-                    item.answer.length > 80
+                    ],
+                    replyKey === item.key
                       ? h(
-                          'button',
-                          {
-                            type: 'button',
-                            className: 'pb-drawer-text-button',
-                            onClick: () => toggleSet(setExpandedAnswers, answerKey),
-                          },
-                          expanded ? t('collapse') : t('expand'),
+                          'div',
+                          { className: 'pb-wb-rework' },
+                          h('textarea', {
+                            rows: 3,
+                            value: replyText,
+                            placeholder: t('replyPlaceholder'),
+                            disabled: replyBusy || hostState !== 'ready',
+                            onChange: (event) => setReplyText(event.target.value),
+                          }),
+                          h(
+                            'div',
+                            { className: 'pb-wb-rework-actions' },
+                            h(
+                              'button',
+                              {
+                                type: 'button',
+                                className: 'pb-wb-accept-btn',
+                                disabled: replyBusy || !replyText.trim() || hostState !== 'ready',
+                                onClick: () => submitAnswer(item),
+                              },
+                              t('submit'),
+                            ),
+                          ),
                         )
                       : null,
                   )
-                })
-            : null,
+                }),
+                ...pendingQuestions.map(({ key, question }) => {
+                  const expanded = expandedQuestions.has(key)
+                  const wait = waitOf(question.at)
+                  return rowShell(
+                    key,
+                    t('typeUnanswered'),
+                    'is-unanswered',
+                    h(
+                      'button',
+                      {
+                        type: 'button',
+                        className: 'pb-wb-content',
+                        title: t('draftToComposer'),
+                        onClick: () => draftQuestion(question),
+                      },
+                      h('span', { className: 'pb-wb-pending-text' },
+                        h('span', { className: 'pb-wb-num' }, '#' + question.index),
+                        h('span', { className: 'pb-wb-desc' + (expanded ? ' is-expanded' : '') }, question.text),
+                      ),
+                    ),
+                    [
+                      wait
+                        ? h(
+                            'span',
+                            { className: 'pb-wb-meta' + (wait.overdue ? ' is-overdue' : '') },
+                            wait.label,
+                          )
+                        : h('span', { className: 'pb-wb-meta' }, t('waitingAnswer')),
+                      h(
+                        'button',
+                        {
+                          type: 'button',
+                          className: 'pb-wb-text',
+                          onClick: () => toggleSet(setExpandedQuestions, key),
+                        },
+                        expanded ? t('collapse') : t('expand'),
+                      ),
+                      h(
+                        'button',
+                        { type: 'button', className: 'pb-wb-text', onClick: () => ignoreQuestion(question) },
+                        t('ignore'),
+                      ),
+                    ],
+                  )
+                }),
+                ...reviewTasks.map(({ key, task, space }) => {
+                  const open = acceptOpen.has(key)
+                  const checks = (space.verifications ?? []).filter((record) => record.taskId === task.id)
+                  const deliverables = checks.flatMap((record) => record.deliverables ?? []).map((item) => item.path)
+                  const doneWhenText = (task.doneWhen && task.doneWhen.length ? task.doneWhen.join('；') : task.description) || '—'
+                  return rowShell(
+                    key,
+                    t('typeAccept'),
+                    'is-accept',
+                    h(
+                      'button',
+                      {
+                        type: 'button',
+                        className: 'pb-wb-content',
+                        onClick: () => toggleSet(setAcceptOpen, key),
+                      },
+                      h('span', { className: 'pb-wb-title' }, task.title),
+                      h('span', { className: 'pb-wb-desc' + (open ? ' is-expanded' : '') }, doneWhenText),
+                    ),
+                    [
+                      h(
+                        'button',
+                        {
+                          type: 'button',
+                          className: 'pb-wb-accept-btn',
+                          disabled: acceptBusy,
+                          onClick: () => submitAcceptance(task, 'accept'),
+                        },
+                        t('acceptPass'),
+                      ),
+                      h(
+                        'button',
+                        {
+                          type: 'button',
+                          className: 'pb-wb-text',
+                          disabled: acceptBusy,
+                          onClick: () => {
+                            setReworkKey(reworkKey === key ? null : key)
+                            setReworkText('')
+                            setAcceptNotice(null)
+                          },
+                        },
+                        t('requestRework'),
+                      ),
+                    ],
+                    open
+                      ? h(
+                          'div',
+                          { className: 'pb-wb-accept-detail' },
+                          h('p', null, h('b', null, t('taskGoal') + '：'), task.description || '—'),
+                          h('p', null, h('b', null, t('taskDoneWhen') + '：'), (task.doneWhen ?? []).join('；') || '—'),
+                          task.sessionId
+                            ? h(
+                                'p',
+                                null,
+                                h('b', null, t('taskSession') + '：'),
+                                h(
+                                  'button',
+                                  { type: 'button', className: 'pb-wb-link', onClick: () => openSession(task.sessionId) },
+                                  task.sessionId,
+                                ),
+                              )
+                            : null,
+                          h(
+                            'p',
+                            null,
+                            h('b', null, t('taskChecks') + '：'),
+                            checks.length
+                              ? checks
+                                  .map((record) => record.verdict + (record.evidence?.length ? '（' + record.evidence.join('；') + '）' : ''))
+                                  .join(' / ')
+                              : t('noChecks'),
+                          ),
+                          deliverables.length
+                            ? h('p', null, h('b', null, t('taskDeliverables') + '：'), deliverables.join('；'))
+                            : null,
+                        )
+                      : null,
+                    reworkKey === key
+                      ? h(
+                          'div',
+                          { className: 'pb-wb-rework' },
+                          h('textarea', {
+                            rows: 2,
+                            value: reworkText,
+                            placeholder: t('reworkPlaceholder'),
+                            disabled: acceptBusy,
+                            onChange: (event) => setReworkText(event.target.value),
+                          }),
+                          h(
+                            'div',
+                            { className: 'pb-wb-rework-actions' },
+                            h(
+                              'button',
+                              {
+                                type: 'button',
+                                className: 'pb-wb-accept-btn',
+                                disabled: acceptBusy || !reworkText.trim(),
+                                onClick: () => submitAcceptance(task, 'rework'),
+                              },
+                              t('submitRework'),
+                            ),
+                          ),
+                        )
+                      : null,
+                  )
+                }),
+              ],
         ),
+
+﻿        h(
+          'section',
+          { className: 'pb-drawer-section' },
+          sectionHead(t('todos'), todos.length),
+          todos.length === 0
+            ? h('p', { className: 'pb-drawer-empty' }, t('nothingTodos'))
+            : todos.map((todo) =>
+                rowShell(
+                  todo.key,
+                  null,
+                  '',
+                  h(
+                    'span',
+                    { className: 'pb-wb-title', title: todo.title },
+                    todo.title,
+                  ),
+                  [
+                    h(
+                      'button',
+                      {
+                        type: 'button',
+                        className: 'pb-wb-text',
+                        disabled: !pairsSessionId || typeof props.insertDraft !== 'function',
+                        onClick: () => {
+                          if (pairsSessionId && typeof props.insertDraft === 'function') {
+                            props.insertDraft(pairsSessionId, todo.title)
+                          }
+                        },
+                      },
+                      t('startTodo'),
+                    ),
+                  ],
+                ),
+              ),
+        ),
+
+
         settingsModal,
       )
     }
@@ -2200,58 +2620,64 @@ button.pb-drawer-row:hover .pb-drawer-row-main strong{color:var(--dsw-alias-bran
           : typeof translate === 'function'
             ? translate
             : (key) => en[key] ?? key
-      const inventory = useInventory(props)
       const snap = useSnapshot()
+      const sessionState = typeof props.useSessions === 'function' ? props.useSessions(selectAll) : null
       const [mode, setMode] = React.useState('checking')
       const [error, setError] = React.useState(null)
       const [text, setText] = React.useState('')
-      const booted = React.useRef(false)
+      const attempt = React.useRef(0)
+      const inputRef = React.useRef(null)
+
+      const openExisting = (found) => {
+        storeSession(found.id)
+        setMode('opening')
+        if (typeof props.openSession === 'function') props.openSession(found.id)
+        setTimeout(() => {
+          if (typeof props.openStatus === 'function') props.openStatus()
+        }, 250)
+      }
+
+      const enter = React.useCallback(async () => {
+        attempt.current += 1
+        const attemptId = attempt.current
+        setError(null)
+        setMode('checking')
+        try {
+          const assistantPath = await readAssistantWorkspacePath()
+          if (!assistantPath) throw new Error(t('assistantWorkspaceMissing'))
+          const found = findAssistantSession(sessionState)
+          if (found) {
+            openExisting(found)
+            return
+          }
+          if (typeof props.ensurePersonalSession !== 'function') throw new Error(t('enterUnavailable'))
+          await props.ensurePersonalSession()
+          if (attempt.current === attemptId) setMode('opening')
+        } catch (failure) {
+          if (attempt.current !== attemptId) return
+          setError(String(failure?.message ?? failure))
+          setMode('fallback')
+        }
+      }, [sessionState, props.openSession, props.openStatus, props.ensurePersonalSession, t])
+
+      const sessionsReady = Array.isArray(sessionState?.ids)
+      React.useEffect(() => {
+        if (!sessionsReady || attempt.current > 0) return
+        void enter()
+      }, [sessionsReady, enter])
 
       React.useEffect(() => {
-        if (booted.current) return
-        if (!inventory.available) {
-          const timer = setTimeout(() => {
-            if (!booted.current) {
-              booted.current = true
-              setMode('ready')
-            }
-          }, 260)
-          return () => clearTimeout(timer)
+        if (mode === 'fallback' && inputRef.current && typeof inputRef.current.focus === 'function') {
+          inputRef.current.focus()
         }
-        booted.current = true
-        const stored = readStoredSession()
-        const existing =
-          (stored ? inventory.sessions.find((session) => session.id === stored) : undefined) ??
-          inventory.personal?.[0]
-        if (existing) {
-          setMode('opening')
-          storeSession(existing.id)
-          if (typeof props.openSession === 'function') {
-            props.openSession(existing.id)
-            setTimeout(() => {
-              if (typeof props.openStatus === 'function') props.openStatus()
-            }, 250)
-          } else {
-            setMode('ready')
-          }
-        } else {
-          setMode('ready')
-        }
-      }, [inventory, props.openSession])
+      }, [mode])
 
-      const runningCount = inventory.sessions.filter(
-        (session) => session.status?.running ?? session.running,
-      ).length
-      const waitingCount = inventory.sessions.filter((session) =>
-        Boolean(session.status?.pendingInteraction),
-      ).length
-      const activeSpaces = (snap.data?.spaces ?? []).filter((space) => space.status === 'active')
-      const openQuestions = activeSpaces.reduce(
-        (count, space) =>
-          count + (space.brief?.openQuestions ?? []).filter((question) => question.status === 'open').length,
-        0,
-      )
-      const activeRules = (snap.data?.ledger ?? []).filter((entry) => entry.status === 'active').length
+      const retry = () => {
+        attempt.current = 0
+        void enter()
+      }
+
+      const examples = [t('example1'), t('example2'), t('example3')]
       const send = () => {
         const value = text.trim()
         if (!value || mode === 'sending') return
@@ -2259,69 +2685,20 @@ button.pb-drawer-row:hover .pb-drawer-row-main strong{color:var(--dsw-alias-bran
         setMode('sending')
         Promise.resolve(props.startPersonalChat?.(value)).catch((failure) => {
           setError(String(failure?.message ?? failure))
-          setMode('ready')
+          setMode('fallback')
         })
       }
 
-      if (mode === 'checking' || mode === 'opening') {
+      if (mode !== 'fallback') {
         return h(
           'div',
           { className: 'pb-page' },
           h('style', null, CSS),
-          h('div', { className: 'pb-inner' }, h('div', { className: 'pb-loading' }, t('opening'))),
+          h('div', { className: 'pb-launch-loading' }, t('launchPreparing')),
         )
       }
 
-      const rail = h(
-        'aside',
-        { className: 'pb-launch-rail' },
-        h(
-          'div',
-          { className: 'pb-card pb-rail-card' },
-          h('div', { className: 'pb-rail-title' }, t('statusNav')),
-          h(
-            'div',
-            { className: 'pb-rail-row' },
-            h('span', null, t('railRunning')),
-            h('b', null, String(runningCount)),
-          ),
-          h(
-            'div',
-            { className: 'pb-rail-row' },
-            h('span', null, t('railWaiting')),
-            h('b', null, String(waitingCount)),
-          ),
-          h(
-            'div',
-            { className: 'pb-rail-row' },
-            h('span', null, t('railSpaces')),
-            h('b', null, String(activeSpaces.length)),
-          ),
-          h(
-            'div',
-            { className: 'pb-rail-row' },
-            h('span', null, t('railQuestions')),
-            h('b', null, String(openQuestions)),
-          ),
-          h(
-            'div',
-            { className: 'pb-rail-row' },
-            h('span', null, t('railRules')),
-            h('b', null, String(activeRules)),
-          ),
-        ),
-        h(
-          'button',
-          {
-            type: 'button',
-            className: 'pb-btn is-primary',
-            onClick: () => {
-              if (typeof props.openStatus === 'function') props.openStatus()
-            },
-          },
-          t('viewStatus'),
-        ),
-      )
+      const dataError = !snap.data && snap.error ? String(snap.error) : null
 
       return h(
         'div',
@@ -2329,78 +2706,196 @@ button.pb-drawer-row:hover .pb-drawer-row-main strong{color:var(--dsw-alias-bran
         h('style', null, CSS),
         h(
           'div',
-          { className: 'pb-inner pb-launch' },
+          { className: 'pb-launch' },
           h(
             'div',
-            { className: 'pb-launch-top' },
+            { className: 'pb-launch-head' },
+            h('h1', { className: 'pb-launch-title' }, t('title')),
+            h('p', { className: 'pb-launch-desc' }, t('launchDescription')),
+            h(
+              'p',
+              { className: 'pb-launch-status pb-launch-reason' },
+              `${t('enterFailed')}${error ? `: ${error}` : ''}`,
+              h('button', { type: 'button', className: 'pb-launch-retry', onClick: retry }, t('retry')),
+            ),
+          ),
+          h(
+            'div',
+            { className: 'pb-launch-composer' },
+            h('textarea', {
+              ref: inputRef,
+              className: 'pb-launch-input',
+              rows: 3,
+              value: text,
+              placeholder: t('launchPlaceholder'),
+              disabled: mode === 'sending',
+              onChange: (event) => setText(event.target.value),
+              onKeyDown: (event) => {
+                if (event.key === 'Enter' && !event.shiftKey) {
+                  event.preventDefault()
+                  send()
+                } else if (event.key === 'Escape') {
+                  event.preventDefault()
+                  setText('')
+                }
+              },
+            }),
+            h(
+              'div',
+              { className: 'pb-launch-actions' },
+              h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'pb-launch-send',
+                  disabled: mode === 'sending' || !text.trim(),
+                  onClick: send,
+                },
+                mode === 'sending' ? t('launchSending') : t('launchSend'),
+              ),
+            ),
+          ),
+          h(
+            'div',
+            { className: 'pb-launch-examples' },
+            examples.map((example, index) =>
+              h(
+                'button',
+                {
+                  key: `example-${index}`,
+                  type: 'button',
+                  className: 'pb-launch-example',
+                  onClick: () => {
+                    setText(example)
+                    if (inputRef.current && typeof inputRef.current.focus === 'function') {
+                      inputRef.current.focus()
+                    }
+                  },
+                },
+                example,
+              ),
+            ),
+          ),
+          dataError
+            ? h(
+                'p',
+                { className: 'pb-launch-status' },
+                t('loadFailed'),
+                h(
+                  'button',
+                  { type: 'button', className: 'pb-launch-retry', onClick: () => snap.reload?.() },
+                  t('retry'),
+                ),
+              )
+            : null,
+          error ? h('p', { className: 'pb-launch-status' }, `${t('launchError')}: ${error}`) : null,
+        ),
+      )
+    }
+
+    /**
+     * UI-only welcome for a blank Personal Bot conversation. It lives in the
+     * conversation hero slot, so it disappears as soon as the first message
+     * exists and never enters the model context.
+     */
+    function PersonalBotWelcome(props = {}) {
+      const t =
+        typeof props.t === 'function'
+          ? props.t
+          : typeof translate === 'function'
+            ? translate
+            : (key) => en[key] ?? key
+      const preset = typeof props.useProjection === 'function' ? props.useProjection('agentPreset') : undefined
+      if (preset !== 'personal-bot') return null
+      const examples = [t('example1'), t('example2'), t('example3')]
+      const sessionId = props.sessionId
+      return h(
+        'div',
+        { className: 'pb-welcome' },
+        h('p', { className: 'pb-welcome-lead' }, t('welcomeLead')),
+        h(
+          'div',
+          { className: 'pb-welcome-examples' },
+          examples.map((example, index) =>
             h(
               'button',
               {
+                key: `welcome-example-${index}`,
                 type: 'button',
-                className: 'pb-btn pb-btn-small',
+                className: 'pb-launch-example',
                 onClick: () => {
-                  if (typeof props.openStatus === 'function') props.openStatus()
+                  if (typeof props.insertDraft === 'function') props.insertDraft(sessionId, example)
                 },
               },
-              t('statusNav'),
+              example,
             ),
-          ),
-          h(
-            'div',
-            { className: 'pb-launch-wrap' },
-            h(
-              'div',
-              { className: 'pb-launch-main' },
-              h(
-                'div',
-                { className: 'pb-launch-brand' },
-                h('div', { className: 'pb-logo pb-launch-logo' }, h(BotIcon, { size: 44, active: true })),
-                h('h1', { className: 'pb-h1 pb-launch-title' }, t('title')),
-                h('p', { className: 'pb-sub' }, t('launchSubtitle')),
-              ),
-              h(
-                'div',
-                { className: 'pb-launch-composer' },
-                h('textarea', {
-                  className: 'pb-textarea pb-launch-textarea',
-                  rows: 4,
-                  value: text,
-                  placeholder: t('launchPlaceholder'),
-                  disabled: mode === 'sending',
-                  onChange: (event) => setText(event.target.value),
-                  onKeyDown: (event) => {
-                    if (event.key === 'Enter' && !event.shiftKey) {
-                      event.preventDefault()
-                      send()
-                    }
-                  },
-                }),
-                h(
-                  'div',
-                  { className: 'pb-launch-row' },
-                  h(
-                    'div',
-                    { className: 'pb-command-left' },
-                    h('span', { className: 'pb-chip is-active' }, 'Personal Bot'),
-                  ),
-                  h(
-                    'button',
-                    {
-                      type: 'button',
-                      className: 'pb-btn is-primary',
-                      disabled: mode === 'sending' || !text.trim(),
-                      onClick: send,
-                    },
-                    mode === 'sending' ? t('launchSending') : t('launchSend'),
-                  ),
-                ),
-              ),
-              h('p', { className: 'pb-hint' }, error ? `${t('launchError')}: ${error}` : t('launchHint')),
-            ),
-            rail,
           ),
         ),
       )
+    }
+
+    /**
+     * One-line acknowledgement under the composer while a turn is still
+     * running. Pure UI: it reads the derived pair counts and writes nothing back
+     * to the session, so it never enters the model context.
+     */
+    function ComposerPendingAck(props = {}) {
+      const t =
+        typeof props.t === 'function'
+          ? props.t
+          : typeof translate === 'function'
+            ? translate
+            : (key) => en[key] ?? key
+      const sessionId = props.sessionId
+      const [counts, setCounts] = React.useState(null)
+      const inbox = typeof props.useProjection === 'function' ? props.useProjection('inbox') : undefined
+      const pendingSubmissions =
+        typeof props.useSession === 'function'
+          ? props.useSession((session) => session?.pendingSubmissions ?? [])
+          : undefined
+      React.useEffect(() => {
+        if (!sessionId) return undefined
+        let cancelled = false
+        const load = () => {
+          fetch(`/plugins/dsh-personal-bot/pairs?sessionId=${encodeURIComponent(sessionId)}`, {
+            cache: 'no-store',
+            headers: { accept: 'application/json' },
+          })
+            .then((response) => (response.ok ? response.json() : null))
+            .then((value) => {
+              if (!cancelled && value?.ok === true) setCounts(value.counts)
+            })
+            .catch(() => {})
+        }
+        load()
+        const timer = setInterval(load, 4000)
+        return () => {
+          cancelled = true
+          clearInterval(timer)
+        }
+      }, [sessionId])
+      const waiting = counts?.waiting ?? 0
+      // Queued messages are client state until they are admitted as turns, so
+      // the session event log sees them only later; count them here. During a
+      // running turn the queue sits under `next-step`, between turns under
+      // `next-turn` — count both.
+      const queuedRows = ['next-turn', 'next-step'].reduce(
+        (total, key) => total + (Array.isArray(inbox?.[key]) ? inbox[key].length : 0),
+        0,
+      )
+      const queuedPending = Array.isArray(pendingSubmissions)
+        ? pendingSubmissions.filter((item) => item?.placement === 'queued').length
+        : 0
+      const queued = queuedRows + queuedPending
+      if (!sessionId || (queued === 0 && waiting === 0)) return null
+      if (queued > 0) {
+        return h(
+          'div',
+          { className: 'pb-composer-ack' },
+          t('pendingAckQueue').replace('{n}', String(queued)),
+        )
+      }
+      return h('div', { className: 'pb-composer-ack' }, t('pendingAck'))
     }
 
     function MemoryPage(props = {}) {
@@ -2737,6 +3232,41 @@ button.pb-drawer-row:hover .pb-drawer-row-main strong{color:var(--dsw-alias-bran
       return assistantWorkspacePathPromise
     }
 
+    /**
+     * The most relevant Personal Bot session inside the assistant workspace:
+     * a started conversation first (newest), else a reusable blank one.
+     * Detection deliberately reads the raw session store so blank sessions
+     * cannot cause a duplicate on the next entry click.
+     */
+    /**
+     * Pick the Personal Bot session the entry should open. The dedicated
+     * assistant space is where new sessions are created, but older
+     * conversations may live in any workspace — they must never be replaced by
+     * a fresh empty session. The most recently active started conversation
+     * anywhere wins; a reusable blank one is used only when no started
+     * conversation exists.
+     */
+    const findAssistantSession = (sessionState) => {
+      const byId = sessionState?.byId ?? {}
+      const ids = Array.isArray(sessionState?.ids) ? sessionState.ids : Object.keys(byId)
+      const projections = sessionState?.projectionsBySession ?? {}
+      const candidates = []
+      for (const id of ids) {
+        const summary = byId[id]
+        if (!summary) continue
+        if (summary.origin === 'subagent') continue
+        if (summary.removed === true) continue
+        const preset = summary.projectionValues?.agentPreset ?? projections[id]?.values?.agentPreset
+        if (preset !== 'personal-bot') continue
+        candidates.push({ id, blank: summary.blank === true, updatedAt: Number(summary.updatedAt ?? 0) })
+      }
+      if (candidates.length === 0) return null
+      candidates.sort((left, right) =>
+        left.blank === right.blank ? right.updatedAt - left.updatedAt : left.blank ? 1 : -1,
+      )
+      return candidates[0]
+    }
+
     return {
       inject: [
         'slots',
@@ -2878,41 +3408,43 @@ button.pb-drawer-row:hover .pb-drawer-row-main strong{color:var(--dsw-alias-bran
           )
         }
 
+        const ensureAssistantWorkspaceAction = async () => {
+          const workspaces = ctx.get?.('workspaces')
+          if (!workspaces || typeof workspaces.create !== 'function') {
+            throw new Error('当前客户端不支持工作区管理，无法创建助手空间。')
+          }
+          const response = await fetch('/plugins/dsh-personal-bot/assistant-workspace', { method: 'POST' })
+          let data = {}
+          try {
+            data = await response.json()
+          } catch {
+            data = {}
+          }
+          if (!response.ok || data.ok !== true || !data.path) {
+            throw new Error(data.error || '无法创建助手工作区，请检查 DSH 数据目录权限。')
+          }
+          let created
+          try {
+            created = await workspaces.create({ path: data.path })
+          } catch (error) {
+            const existing = workspaces.list?.getSnapshot?.()?.items?.find((item) => item.path === data.path)
+            if (!existing) throw error
+            created = existing
+          }
+          const id = created?.workspaceId ?? created?.id
+          if (!id) throw new Error('助手工作区创建后没有返回 workspaceId。')
+          try {
+            await workspaces.rename?.(id, translate?.('assistantWorkspaceName') ?? '助手空间')
+          } catch {
+            /* the directory name is still usable */
+          }
+          return id
+        }
+
         startPersonalChatAction = async (text, workspaceId) => {
           if (!ctx.uiWorkspace) throw new Error('client workspace service is unavailable')
           if (!ctx.sessions) throw new Error('client session service is unavailable')
           const workspaces = ctx.get?.('workspaces')
-          const ensureAssistantWorkspace = async () => {
-            if (!workspaces || typeof workspaces.create !== 'function') {
-              throw new Error('当前客户端不支持工作区管理，无法创建助手空间。')
-            }
-            const response = await fetch('/plugins/dsh-personal-bot/assistant-workspace', { method: 'POST' })
-            let data = {}
-            try {
-              data = await response.json()
-            } catch {
-              data = {}
-            }
-            if (!response.ok || data.ok !== true || !data.path) {
-              throw new Error(data.error || '无法创建助手工作区，请检查 DSH 数据目录权限。')
-            }
-            let created
-            try {
-              created = await workspaces.create({ path: data.path })
-            } catch (error) {
-              const existing = workspaces.list?.getSnapshot?.()?.items?.find((item) => item.path === data.path)
-              if (!existing) throw error
-              created = existing
-            }
-            const id = created?.workspaceId ?? created?.id
-            if (!id) throw new Error('助手工作区创建后没有返回 workspaceId。')
-            try {
-              await workspaces.rename?.(id, translate?.('assistantWorkspaceName') ?? '助手空间')
-            } catch {
-              /* the directory name is still usable */
-            }
-            return id
-          }
           const resolveWorkspace = async () => {
             if (readWorkspaceMode() === 'project') {
               const wanted = readWorkspaceId()
@@ -2931,7 +3463,7 @@ button.pb-drawer-row:hover .pb-drawer-row-main strong{color:var(--dsw-alias-bran
                 }
               }
             }
-            return ensureAssistantWorkspace()
+            return ensureAssistantWorkspaceAction()
           }
           if (!workspaceId) workspaceId = await resolveWorkspace()
           const sessionId = await ctx.uiWorkspace.connectWorkspace(workspaceId, { agentPreset: 'personal-bot' })
@@ -2947,6 +3479,53 @@ button.pb-drawer-row:hover .pb-drawer-row-main strong{color:var(--dsw-alias-bran
           })
           ctx.uiWorkspace.openSession(sessionId)
           setTimeout(() => showStatusDrawerAction(), 250)
+        }
+
+        /**
+         * Create one blank Personal Bot session inside the assistant workspace
+         * and open it. `connectWorkspace` reuses an existing blank session in
+         * that workspace, so a double click cannot stack blank sessions.
+         */
+        ensurePersonalSessionAction = async () => {
+          if (!ctx.uiWorkspace || typeof ctx.uiWorkspace.connectWorkspace !== 'function') {
+            throw new Error('当前客户端不支持工作区管理，无法进入个人助手会话。')
+          }
+          let workspaceId = null
+          try {
+            const response = await fetch(ROUTE, { cache: 'no-store', headers: { accept: 'application/json' } })
+            if (response.ok) {
+              const data = await response.json()
+              if (data?.assistantWorkspace?.workspaceId) workspaceId = data.assistantWorkspace.workspaceId
+            }
+          } catch {
+            /* register the workspace through the host below */
+          }
+          if (!workspaceId) workspaceId = await ensureAssistantWorkspaceAction()
+          const sessionId = await ctx.uiWorkspace.connectWorkspace(workspaceId, {
+            agentPreset: 'personal-bot',
+          })
+          if (!sessionId) throw new Error('无法创建个人助手会话。')
+          storeSession(sessionId)
+          ctx.uiWorkspace.openSession(sessionId)
+          setTimeout(() => showStatusDrawerAction(), 250)
+          return sessionId
+        }
+
+        /** Insert a welcome example into the composer draft without sending it. */
+        insertDraftAction = (sessionId, text) => {
+          try {
+            const scope = ctx.sessions?.scope?.(sessionId)
+            const conversation = scope?.get?.('conversation')
+            const input = conversation?.input
+            if (input && typeof input.setDraft === 'function') {
+              input.setDraft(text)
+              if (typeof input.focus === 'function') input.focus()
+              return true
+            }
+          } catch (error) {
+            console.warn('personal-bot: could not insert the example into the composer', error)
+          }
+          return false
         }
 
         /**
@@ -3067,6 +3646,7 @@ button.pb-drawer-row:hover .pb-drawer-row-main strong{color:var(--dsw-alias-bran
               inject: () => ({
                 openSession: openSessionAction,
                 closeDrawer: toggleStatusDrawerAction,
+                insertDraft: insertDraftAction,
               }),
             },
             StatusDrawer,
@@ -3093,6 +3673,7 @@ button.pb-drawer-row:hover .pb-drawer-row-main strong{color:var(--dsw-alias-bran
               inject: () => ({
                 t,
                 startPersonalChat: startPersonalChatAction,
+                ensurePersonalSession: ensurePersonalSessionAction,
                 openSession: openSessionAction,
                 openStatus: showStatusDrawerAction,
               }),
@@ -3125,6 +3706,30 @@ button.pb-drawer-row:hover .pb-drawer-row-main strong{color:var(--dsw-alias-bran
               inject: () => ({ t, openStatus: toggleStatusDrawerAction }),
             },
             PersonalBotStatusAction,
+          ),
+        )
+
+        ctx.slots.inject('conversation.hero.options', () =>
+          ctx.slots.register(
+            {
+              name: 'conversation.hero.options',
+              id: 'personal-bot-welcome',
+              locale: NS,
+              inject: () => ({ t, insertDraft: insertDraftAction }),
+            },
+            PersonalBotWelcome,
+          ),
+        )
+
+        ctx.slots.inject('conversation.input.dock', () =>
+          ctx.slots.register(
+            {
+              name: 'conversation.input.dock',
+              id: 'personal-bot-pending-ack',
+              locale: NS,
+              inject: () => ({ t }),
+            },
+            ComposerPendingAck,
           ),
         )
 

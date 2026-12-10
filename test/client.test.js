@@ -149,6 +149,11 @@ test('client half registers the sidebar entry, the main page and its dictionarie
   assert.equal(localeRegistrations[0].dictionaries.en.nav, 'Personal Bot')
   assert.equal(localeRegistrations[0].dictionaries.zh.statusNav, '工作台')
   assert.equal(localeRegistrations[0].dictionaries.en.statusNav, 'Workbench')
+  assert.equal(localeRegistrations[0].dictionaries.zh.handling, '待处理')
+  assert.equal(localeRegistrations[0].dictionaries.zh.typeDecision, '决策')
+  assert.equal(localeRegistrations[0].dictionaries.zh.typeUnanswered, '未答复')
+  assert.equal(localeRegistrations[0].dictionaries.zh.typeAccept, '验收')
+  assert.equal(localeRegistrations[0].dictionaries.zh.pairsTitle, undefined)
 
   const main = slotRegistrations.find((item) => item.options.name === 'main')
   assert.ok(main, 'registers the main panel')
@@ -184,6 +189,31 @@ test('client half registers the sidebar entry, the main page and its dictionarie
   const rightType = rightTabTypes.find((definition) => definition.id === 'dsh-personal-bot-status')
   assert.ok(rightType, 'registers the right-sidebar tab type')
   assert.equal(rightType.kind, 'personal-bot-status')
+
+  // List slots must be registered by id (a key makes the whole bundle fail to activate).
+  const welcomeSlot = slotRegistrations.find((item) => item.options.name === 'conversation.hero.options')
+  assert.ok(welcomeSlot, 'registers the in-conversation welcome')
+  assert.equal(welcomeSlot.options.id, 'personal-bot-welcome')
+  const ackSlot = slotRegistrations.find((item) => item.options.name === 'conversation.input.dock')
+  assert.ok(ackSlot, 'registers the composer acknowledgement')
+  assert.equal(ackSlot.options.id, 'personal-bot-pending-ack')
+  assert.match(source, /useProjection\('inbox'\)/, 'queued messages come from the client inbox projection')
+  assert.match(source, /pendingSubmissions/, 'client-side queued submissions are counted')
+
+  // 33/35: only the actionable sections remain; the pair list and history are gone.
+  assert.doesNotMatch(source, /pairsTitle|pb-wb-pair|showAllPairs|pb-drawer-history|pb-drawer-summary/)
+  // 36: every action row shares one shell — content block above, actions block below.
+  assert.match(source, /const rowShell = \(/, 'rows with actions use one shared shell')
+  assert.ok((source.match(/rowShell\(/g) ?? []).length >= 5, 'decision, unanswered, review and todo rows all use it')
+  assert.match(source, /\.pb-wb-body\{display:flex;flex-direction:column/, 'content and actions stack in one column')
+  assert.match(source, /\.pb-wb-actions\{display:flex;flex-wrap:wrap/, 'actions sit in their own row')
+  assert.match(source, /\.pb-wb-desc\{[^}]*line-clamp:2/, 'descriptions fold at two lines')
+  assert.match(source, /\.pb-wb-desc\{[^}]*overflow-wrap:anywhere/, 'long text wraps instead of overflowing')
+  assert.match(source, /@container \(max-width: 340px\)/, 'narrow panes stack the action buttons')
+  assert.doesNotMatch(source, /\.pb-wb-[^{]*\{[^}]*position:\s*absolute/, 'no row button is floated over the text')
+  assert.match(source, /draftQuestion/, 'the unanswered row can pour its quote into the composer')
+  assert.match(source, /ignoreQuestion/, 'unanswered questions can be ignored')
+  assert.match(source, /\/accept-task/, 'the acceptance gate posts to the host route')
 
   const header = slotRegistrations.find(
     (item) => item.options.name === 'conversation.session.header.actions',

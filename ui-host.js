@@ -10,13 +10,14 @@ import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { MemoryStore, dataRoot, normalizeState } from './lib/store.js'
 import { installNotifications } from './lib/notifications.js'
+import { deriveAnswerPairs } from './lib/pairs.js'
 
 export const name = 'personal-bot-ui'
 export const inject = ['webServer']
 
 const PREFIX = '/plugins/dsh-personal-bot'
 const API_VERSION = 2
-const CAPABILITIES = ['state', 'answer', 'brief-sync', 'assistant-workspace']
+const CAPABILITIES = ['state', 'answer', 'brief-sync', 'assistant-workspace', 'pairs', 'accept-task']
 
 /** Same-origin guard: absent Origin (local tools) is accepted. */
 function trusted(req) {
@@ -205,6 +206,95 @@ export function apply(ctx) {
               } catch (error) {
                 sendJson(res, 400, { ok: false, error: `目录不存在或不可写：${String(error?.message ?? error)}` })
               }
+              return
+            }
+            if (route === '/accept-task' && req.method === 'POST') {
+              let payload
+              try {
+                payload = await readBody(req, 8 * 1024)
+              } catch (error) {
+                sendJson(res, 400, { ok: false, error: `invalid JSON body: ${String(error?.message ?? error)}` })
+                return
+              }
+              const taskId = typeof payload?.taskId === 'string' ? payload.taskId.trim() : ''
+              const decision = payload?.decision === 'rework' ? 'rework' : 'accept'
+              const reason = typeof payload?.reason === 'string' ? payload.reason.trim() : ''
+              if (!taskId) {
+                sendJson(res, 400, { ok: false, error: 'taskId is required' })
+                return
+              }
+              if (decision === 'rework' && !reason) {
+                sendJson(res, 400, { ok: false, error: '请求修改必须写清理由' })
+                return
+              }
+              try {
+                const store = new MemoryStore(dataRoot())
+                const result = await store.mutate((state) => {
+                  for (const space of Object.values(state.spaces ?? {})) {
+                    const tasks = Array.isArray(space.tasks) ? space.tasks : []
+                    const task = tasks.find((item) => item.id === taskId)
+                    if (!task) continue
+                    const at = new Date().toISOString()
+                    if (decision === 'accept') {
+                      if (task.status !== 'review_ready') {
+                        throw new Error(`任务当前状态是 ${task.status}，只有待验收（review_ready）的任务可以验收`)
+                      }
+                      task.status = 'closed_verified'
+                      task.acceptedAt = at
+                      if (reason) task.acceptNote = reason
+                    } else {
+                      task.status = 'rework'
+                      task.reworkReason = reason
+                      task.reworkedAt = at
+                      task.reworkCount = Number(task.reworkCount ?? 0) + 1
+                    }
+                    task.updatedAt = at
+                    space.updatedAt = at
+                    return { task, spaceId: space.id, spaceName: space.name }
+                  }
+                  throw new Error(`unknown task: ${taskId}`)
+                })
+                sendJson(res, 200, {
+                  ok: true,
+                  taskId,
+                  status: result.task.status,
+                  spaceId: result.spaceId,
+                  spaceName: result.spaceName,
+                })
+              } catch (error) {
+                sendJson(res, 400, { ok: false, error: String(error?.message ?? error) })
+              }
+              return
+            }
+            if (route === '/pairs' && (req.method === 'GET' || req.method === 'HEAD')) {
+              let sessionId = ''
+              try {
+                sessionId = new URL(req.url ?? '/', 'http://dsh.internal').searchParams.get('sessionId') ?? ''
+              } catch {
+                sessionId = ''
+              }
+              if (!sessionId) {
+                sendJson(res, 400, { ok: false, error: 'sessionId is required' })
+                return
+              }
+              const session = ctx.get?.('sessions')?.get?.(sessionId)
+              if (!session) {
+                sendJson(res, 404, { ok: false, error: `unknown session: ${sessionId}` })
+                return
+              }
+              let events = []
+              try {
+                events = typeof session.snapshotEvents === 'function' ? session.snapshotEvents() : []
+              } catch {
+                events = []
+              }
+              const pairs = deriveAnswerPairs(events)
+              if (req.method === 'HEAD') {
+                res.writeHead(200, { 'Cache-Control': 'no-store' })
+                res.end()
+                return
+              }
+              sendJson(res, 200, { ok: true, sessionId, ...pairs })
               return
             }
             if (route === '/version' && (req.method === 'GET' || req.method === 'HEAD')) {
