@@ -155,6 +155,21 @@ Registered in `sidebar.panellist` with id `personal-bot`, `order: -1`, locale
 label **个人助手 / Personal Bot**, and the bot icon (also the package icon).
 Selecting it mounts the launcher page above.
 
+### New sessions inside the assistant space
+
+DSH cannot bind a default agent preset to a workspace: a workspace's own
+"new session" button creates a blank session with the deployment default. The
+client therefore watches the session list — **a blank session created inside the
+assistant space is switched to the Personal Bot preset before you send
+anything** (`remote.agentPresets.select`; blank sessions only, a session that
+already started a turn is left alone). Sessions created from the left
+**个人助手 / Personal Bot** entry still land in the assistant space with the
+Personal Bot preset; that behaviour is unchanged.
+
+This is `client.js` logic: **refresh the page** to pick it up, no restart needed.
+If a message was sent before the switch completed, that session keeps the
+default preset — create one from the Personal Bot entry instead.
+
 ### Launcher page
 
 A New-Session-like surface. It never creates a session merely by being opened.

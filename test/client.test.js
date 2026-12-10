@@ -249,3 +249,164 @@ test('client half registers the sidebar entry, the main page and its dictionarie
   assert.equal(pick.insert.label, 'dsh-personal-bot')
   assert.match(await projectSource.codec.serialize(pick.insert.ref), /dsh-personal-bot/)
 })
+
+/**
+ * DSH binds no agent preset to a workspace, so the assistant space's own
+ * "new session" button creates a blank session with the deployment default.
+ * The client must switch those blank sessions to the Personal Bot preset, and
+ * the Personal Bot launcher must keep creating its session in that workspace.
+ */
+test('adopts blank assistant-space sessions and keeps the launcher preset', async (t) => {
+  const source = readFileSync(new URL('../client.js', import.meta.url), 'utf8')
+  const previousWindow = globalThis.window
+  const previousFetch = globalThis.fetch
+  const assistantPath = 'D:\\assistant-space'
+  const selected = []
+  const listeners = []
+  const slotRegistrations = []
+  const sent = []
+  let connected = null
+  let registered
+  let snapshot = {
+    byId: {
+      'blank-assistant': { blank: true, cwd: assistantPath, projectionValues: {} },
+      'blank-project': { blank: true, cwd: 'D:\\Workspace\\some-project', projectionValues: {} },
+      'blank-personal': {
+        blank: true,
+        cwd: assistantPath,
+        projectionValues: { agentPreset: 'personal-bot' },
+      },
+      'started-assistant': { blank: false, cwd: assistantPath, projectionValues: {} },
+    },
+  }
+  globalThis.window = {
+    __ModuleLoader__: {
+      load(definition) {
+        registered = definition
+      },
+    },
+  }
+  globalThis.fetch = async (url, init = {}) => {
+    const target = String(url)
+    if (target.endsWith('/state')) {
+      return { ok: true, status: 200, json: async () => ({ assistantWorkspace: { path: assistantPath } }) }
+    }
+    if (target.endsWith('/assistant-workspace')) {
+      return { ok: true, status: 200, json: async () => ({ ok: true, path: assistantPath }) }
+    }
+    return { ok: true, status: 204, json: async () => ({}) }
+  }
+  t.after(() => {
+    if (previousWindow === undefined) delete globalThis.window
+    else globalThis.window = previousWindow
+    if (previousFetch === undefined) delete globalThis.fetch
+    else globalThis.fetch = previousFetch
+  })
+
+  const React = { createElement: (type, props, ...children) => ({ type, props: props ?? {}, children }) }
+  const run = new Function('require', source)
+  run((id) => {
+    if (id === 'react') return React
+    throw new Error(`unexpected client import: ${id}`)
+  })
+
+  const ctx = {
+    effect(callback) {
+      return callback()
+    },
+    locale: {
+      register() {
+        return () => {}
+      },
+      bind() {
+        return (key) => key
+      },
+    },
+    uiConversation: { events: { register: () => () => {} } },
+    inputTriggers: { registerSource: () => () => {} },
+    sidebarRightTabs: { register: () => () => {} },
+    sidebarRight: { active: () => undefined, isExpanded: () => false, openTab() {}, hide() {} },
+    slots: {
+      inject(slot, callback) {
+        callback()
+      },
+      register(options) {
+        slotRegistrations.push({ options })
+        return () => {}
+      },
+    },
+    sessions: {
+      list: {
+        getSnapshot() {
+          return snapshot
+        },
+        subscribe(listener) {
+          listeners.push(listener)
+          return () => {}
+        },
+      },
+      async using(sessionId, options, callback) {
+        return callback()
+      },
+      scope() {
+        return { get: (name) => (name === 'conversation' ? { send: async (text) => sent.push(text) } : undefined) }
+      },
+    },
+    uiWorkspace: {
+      connectWorkspace(workspaceId, options) {
+        connected = { workspaceId, options }
+        return 'new-session'
+      },
+      openSession() {},
+    },
+    workspaces: {
+      list: { getSnapshot: () => ({ items: [] }) },
+      create: async () => ({ workspaceId: 'w-assistant' }),
+      rename: async () => {},
+    },
+    remote: {
+      agentPresets: {
+        select: async (sessionId, presetId) => {
+          selected.push([sessionId, presetId])
+          return { ok: true }
+        },
+      },
+    },
+  }
+
+  const module = registered.factory((id) => {
+    if (id === 'react') return React
+    throw new Error(`unexpected client import: ${id}`)
+  })
+  ctx.get = (name) => (name === 'workspaces' || name === 'sessions' ? ctx[name] : undefined)
+  assert.ok(module.inject.includes('remote.agentPresets'), 'declares the preset remote it uses')
+  module.apply(ctx)
+  await new Promise((resolve) => setTimeout(resolve, 20))
+
+  assert.deepEqual(selected, [['blank-assistant', 'personal-bot']], 'only blank assistant-space sessions are adopted')
+
+  snapshot = {
+    byId: {
+      ...snapshot.byId,
+      'blank-assistant': { blank: true, cwd: assistantPath, projectionValues: { agentPreset: 'personal-bot' } },
+      'blank-new': { blank: true, cwd: assistantPath, projectionValues: {} },
+    },
+  }
+  for (const listener of listeners) listener()
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  assert.deepEqual(
+    selected,
+    [
+      ['blank-assistant', 'personal-bot'],
+      ['blank-new', 'personal-bot'],
+    ],
+    'later assistant-space blank sessions are adopted',
+  )
+
+  const main = slotRegistrations.find((item) => item.options.name === 'main')
+  const launcher = main.options.inject()
+  await launcher.startPersonalChat('hello from the launcher')
+  assert.equal(connected.workspaceId, 'w-assistant')
+  assert.equal(connected.options.agentPreset, 'personal-bot', 'the launcher keeps creating Personal Bot sessions')
+  assert.deepEqual(sent, ['hello from the launcher'])
+})

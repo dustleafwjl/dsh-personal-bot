@@ -2711,6 +2711,32 @@ button.pb-drawer-row:hover .pb-drawer-row-main strong{color:var(--dsw-alias-bran
       )
     }
 
+    /** Sessions already offered to the assistant-space preset adoption. */
+    const assistantAdoptions = new Set()
+    let assistantWorkspacePathPromise = null
+
+    const comparablePath = (value) =>
+      String(value ?? '')
+        .replace(/\\/g, '/')
+        .replace(/\/+$/, '')
+        .toLowerCase()
+
+    /**
+     * Resolve the dedicated assistant workspace path once. The host snapshot
+     * already carries it, so this does not create anything.
+     */
+    const readAssistantWorkspacePath = () => {
+      if (assistantWorkspacePathPromise === null) {
+        assistantWorkspacePathPromise = fetch(ROUTE, { method: 'GET' })
+          .then((response) => (response.ok ? response.json() : null))
+          .then((data) =>
+            typeof data?.assistantWorkspace?.path === 'string' ? data.assistantWorkspace.path : null,
+          )
+          .catch(() => null)
+      }
+      return assistantWorkspacePathPromise
+    }
+
     return {
       inject: [
         'slots',
@@ -2718,6 +2744,8 @@ button.pb-drawer-row:hover .pb-drawer-row-main strong{color:var(--dsw-alias-bran
         'uiWorkspace',
         'layout',
         'sessions',
+        'remote',
+        'remote.agentPresets',
         'uiConversation',
         'sidebarRightTabs',
         'sidebarRight',
@@ -2919,6 +2947,69 @@ button.pb-drawer-row:hover .pb-drawer-row-main strong{color:var(--dsw-alias-bran
           })
           ctx.uiWorkspace.openSession(sessionId)
           setTimeout(() => showStatusDrawerAction(), 250)
+        }
+
+        /**
+         * DSH binds no agent preset to a workspace: a workspace's own "new
+         * session" button creates a blank session with the deployment default.
+         * The assistant space only exists for the coordinator, so a blank
+         * session created there is switched to the Personal Bot preset before
+         * the user types anything. `agentPresets.select` accepts blank
+         * sessions; a session that already started a turn is left alone.
+         */
+        const adoptAssistantSpaceSession = async (sessionId, summary) => {
+          if (assistantAdoptions.has(sessionId)) return
+          if (summary?.blank !== true) return
+          if (summary?.projectionValues?.agentPreset === 'personal-bot') return
+          const cwd = summary?.cwd
+          if (typeof cwd !== 'string' || cwd.length === 0) return
+          const assistantPath = await readAssistantWorkspacePath()
+          if (!assistantPath) return
+          if (comparablePath(cwd) !== comparablePath(assistantPath)) return
+          if (assistantAdoptions.has(sessionId)) return
+          assistantAdoptions.add(sessionId)
+          try {
+            const remote = ctx.remote?.agentPresets
+            if (!remote || typeof remote.select !== 'function') {
+              console.warn(
+                'personal-bot: the agent-preset remote is unavailable; the assistant-space session keeps its default preset',
+              )
+              return
+            }
+            const result = await remote.select(sessionId, 'personal-bot')
+            if (result && result.ok === false) {
+              const reason = result.error?.message ?? result.error?.code ?? 'unknown'
+              console.warn(
+                `personal-bot: could not switch the assistant-space session to the personal-bot preset: ${String(reason)}`,
+              )
+            }
+          } catch (error) {
+            console.warn('personal-bot: assistant-space preset switch failed', error)
+          }
+        }
+
+        const adoptAssistantSpaceSessions = () => {
+          try {
+            const sessionsService = ctx.sessions ?? ctx.get?.('sessions')
+            const snapshot = sessionsService?.list?.getSnapshot?.()
+            const byId = snapshot?.byId
+            if (!byId) return
+            for (const [id, summary] of Object.entries(byId)) {
+              if (summary?.blank === true) void adoptAssistantSpaceSession(id, summary)
+            }
+          } catch (error) {
+            console.warn('personal-bot: could not scan sessions for the assistant space', error)
+          }
+        }
+
+        {
+          const sessionsList = (ctx.sessions ?? ctx.get?.('sessions'))?.list
+          if (sessionsList && typeof sessionsList.subscribe === 'function') {
+            ctx.effect(() => {
+              adoptAssistantSpaceSessions()
+              return sessionsList.subscribe(adoptAssistantSpaceSessions)
+            }, 'personal-bot: adopt blank assistant-space sessions')
+          }
         }
 
         openSessionAction = (sessionId) => {
