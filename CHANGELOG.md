@@ -1,6 +1,11 @@
 # Changelog
 
-## 未发布
+## 0.1.1 — 2026-12-10
+
+### 调整
+
+- 降低 dsh 最低版本要求：`engines.dsh` 从 `>=0.2.2-rc.5 <0.3.0` 改为 `>=0.2.2-rc.1 <0.3.0`。依据是本包用到的能力中首次出现最晚的一项——`@deepseek-ai/dsh-tool-subagent` 的 `agentPreset` / `allowedAgentPresets` / `modelSelection` / `modelDiscovery` 首次出现在 `0.2.2-rc.1`；`0.2.1-rc.5` 及更早只有 `modelSelectionSettings`，此时派活语义不受控（子 Agent 会继承协调者预设）。
+- 补全 npm 元数据：`repository`、`homepage`、`bugs` 指回 GitHub 仓库（0.1.0 的发布元数据缺少这些字段，npm 包与仓库无法关联）。
 
 ### 修复与界面
 

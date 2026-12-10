@@ -41,7 +41,7 @@ export const name = 'personal-bot-tools'
 export const inject = ['tools']
 
 /** Keep in sync with package.json; asserted by the test suite. */
-export const VERSION = '0.1.0'
+export const VERSION = '0.1.1'
 
 const releasePlans = new Map()
 

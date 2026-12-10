@@ -33,10 +33,27 @@
 
 | | |
 |---|---|
-| dsh | `>=0.2.2-rc.5 <0.3.0`（`engines.dsh`） |
+| dsh | `>=0.2.2-rc.1 <0.3.0`（`engines.dsh`） |
 | Node.js | `>=22.19.0`（`engines.node`） |
 | 客户端 | Web；`dsh.client.platform` 为 `"web"`，模块以 `immediately: true` 注入 |
 | 系统 | Windows 使用 `pwsh` 工具与 `npm.cmd`；其他平台使用 `bash` 与 `npm` |
+
+### 最低支持版本：dsh 0.2.2-rc.1
+
+`engines.dsh` 声明 `>=0.2.2-rc.1 <0.3.0`。下限不是估的，而是本包用到的能力里**首次出现最晚的那一项**决定的：
+
+| 能力 | 提供方 | 首次可用版本 |
+|---|---|---|
+| 预设声明（`id` / `plugins` / `name` / `description` / `order`） | `@deepseek-ai/dsh-agent-preset` | `0.1.7-alpha.1` |
+| 派活时的预设置（`agentPreset` + `allowedAgentPresets`）与 `modelSelection` / `modelDiscovery` | `@deepseek-ai/dsh-tool-subagent` | `0.2.2-rc.1` |
+| 会话控制 `sessionController.create` / `prompt` | `@deepseek-ai/dsh-api-session-controller` | `0.1.2-alpha.2` |
+| 客户端槽位注册 `ctx.slots.inject` / `register` | `@deepseek-ai/dsh-client-ui-renderer` | `0.2.2-rc.1`（已核对类型声明） |
+| 右侧栏抽屉、`present`、`@` 输入触发等客户端包 | `dsh-client-ui-sidebar-right` / `dsh-tool-present` / `dsh-client-ui-input-trigger` | `0.1.5-alpha.1` / `0.1.5-alpha.2` / `0.0.1-rc.3` |
+| bundle 安装与 `dsh.bundle` | `@deepseek-ai/dsh-plugin-manager` | `0.1.6-alpha.2` |
+
+其中最高的一项是 `@deepseek-ai/dsh-tool-subagent` 的预设置字段，因此下限取 `0.2.2-rc.1`。**不要往更低版本降**：`0.2.1-rc.5` 及更早版本的 `dsh-tool-subagent` 只有 `modelSelectionSettings`，没有 `agentPreset` / `allowedAgentPresets` / `modelSelection` / `modelDiscovery`；这些配置要么被拒绝、要么被忽略，子 Agent 会退回继承协调者预设（本包刻意避免的行为），派活语义不再受控。
+
+`peerDependencies` 为空是有意的：本包不在运行时 import 任何 `@deepseek-ai/*` 包，客户端模块由 Host 扫描注入，Host 侧只用 `ctx.get(...)` 取服务，所以没有可以写死范围的 peer 依赖。若将来要声明，注意预发布语义：`>=0.2.2-rc.1 <0.3.0` 会静默排除其它预发布版本，需显式 `||` 分支（如 `>=0.2.2-rc.1 <0.3.0 || >=0.2.3-alpha.1 <0.3.0` 这种写法要按实际验证结果写）。
 
 ## 安装与启用
 
@@ -44,7 +61,7 @@
    - **Plugins（插件）→ Add plugin（添加插件）**，选择本地目录；或
    - 用 `plugin_manager` 工具，`action: install_bundle`，`target` 填本包的绝对目录。
 
-   本包已发布到 npm 官方源（`dsh-personal-bot@0.1.0`），也可以继续从本地目录安装。
+   本包已发布到 npm 官方源（`dsh-personal-bot@0.1.1`），也可以继续从本地目录安装。
 
 2. bundle patch（`package.json` 的 `dsh.bundle.patch` → `cordis.patch.yml`）插入两条 Loader 行：
 
@@ -65,7 +82,7 @@
    - 压缩分组（`isolate: {compaction, toolResultPruner}`）：`compaction-basic`、`command-compact`、`tool-result-pruner`（`thresholdChars: 8192`、`headChars: 4096`、`tailChars: 1024`）；
    - `personal-bot-memory`，即 `dsh-personal-bot/tools`。
 
-4. 开始使用：点左侧栏的 **工作台 / Workbench**，或在新会话里选择 **Personal Bot** 预设。左侧入口打开的是启动页，它本身不会创建会话。
+4. 开始使用：点左侧栏的 **个人助手 / Personal Bot**，或在新会话里选择 **Personal Bot** 预设。左侧入口打开的是启动页，它本身不会创建会话。
 
 ### 什么改动需要什么操作
 
@@ -95,7 +112,7 @@ Web 部分注册到这些 DSH 槽位：
 
 ### 左侧入口
 
-注册在 `sidebar.panellist`：id `personal-bot`、`order: -1`，多语言标签 **工作台** / **Workbench**，图标为机器人图标（同时是包图标）。点它挂载下面的启动页。
+注册在 `sidebar.panellist`：id `personal-bot`、`order: -1`，多语言标签 **个人助手** / **Personal Bot**，图标为机器人图标（同时是包图标）。点它挂载下面的启动页。
 
 ### 启动页
 

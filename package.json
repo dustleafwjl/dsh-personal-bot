@@ -1,6 +1,6 @@
 {
   "name": "dsh-personal-bot",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "type": "module",
   "description": "Coordinator agent preset for DeepSeek Harness: dispatches work, verifies results independently, and keeps durable space, ledger and verification memory across sessions.",
   "license": "MIT",
@@ -36,7 +36,7 @@
   ],
   "engines": {
     "node": ">=22.19.0",
-    "dsh": ">=0.2.2-rc.5 <0.3.0"
+    "dsh": ">=0.2.2-rc.1 <0.3.0"
   },
   "scripts": {
     "test": "node --test \"test/*.test.js\"",

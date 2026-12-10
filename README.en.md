@@ -48,10 +48,27 @@ point them at.
 
 | | |
 |---|---|
-| dsh | `>=0.2.2-rc.5 <0.3.0` (`engines.dsh`) |
+| dsh | `>=0.2.2-rc.1 <0.3.0` (`engines.dsh`) |
 | Node.js | `>=22.19.0` (`engines.node`) |
 | Client | Web; `dsh.client.platform` is `"web"` and the module is injected with `immediately: true` |
 | OS | Windows uses the `pwsh` tool and `npm.cmd`; other platforms use `bash` and `npm` |
+
+### Minimum supported version: dsh 0.2.2-rc.1
+
+`engines.dsh` declares `>=0.2.2-rc.1 <0.3.0`. The floor is the latest-first capability this package needs, not a guess:
+
+| Capability | Provided by | First available |
+|---|---|---|
+| Preset declaration (`id` / `plugins` / `name` / `description` / `order`) | `@deepseek-ai/dsh-agent-preset` | `0.1.7-alpha.1` |
+| Delegation preset selection (`agentPreset` + `allowedAgentPresets`) plus `modelSelection` / `modelDiscovery` | `@deepseek-ai/dsh-tool-subagent` | `0.2.2-rc.1` |
+| Session control `sessionController.create` / `prompt` | `@deepseek-ai/dsh-api-session-controller` | `0.1.2-alpha.2` |
+| Client slot registration `ctx.slots.inject` / `register` | `@deepseek-ai/dsh-client-ui-renderer` | `0.2.2-rc.1` (type declarations checked) |
+| Right-sidebar drawer, `present`, `@` input-trigger packages | `dsh-client-ui-sidebar-right` / `dsh-tool-present` / `dsh-client-ui-input-trigger` | `0.1.5-alpha.1` / `0.1.5-alpha.2` / `0.0.1-rc.3` |
+| Bundle install and `dsh.bundle` | `@deepseek-ai/dsh-plugin-manager` | `0.1.6-alpha.2` |
+
+The highest requirement is the preset-selection fields of `@deepseek-ai/dsh-tool-subagent`, so the floor is `0.2.2-rc.1`. **Do not lower it further:** on `0.2.1-rc.5` and earlier, `dsh-tool-subagent` only exposes `modelSelectionSettings` and has no `agentPreset` / `allowedAgentPresets` / `modelSelection` / `modelDiscovery`; those keys are either rejected or ignored and child agents fall back to inheriting the coordinator preset, which this package deliberately avoids.
+
+`peerDependencies` stays empty on purpose: the package imports no `@deepseek-ai/*` module at runtime — the Host scans and injects the client module, and the Host side only resolves services through `ctx.get(...)` — so there is no peer range to pin. If one is ever added, mind prerelease semantics: a range such as `>=0.2.2-rc.1 <0.3.0` silently excludes other prereleases unless an explicit `||` branch covers them.
 
 ## Install and enable
 
@@ -62,7 +79,7 @@ point them at.
      package directory as `target`.
 
    The package is published to the official npm registry as
-   `dsh-personal-bot@0.1.0`; installing from a local directory still works.
+   `dsh-personal-bot@0.1.1`; installing from a local directory still works.
 
 2. The bundle patch (`package.json` → `dsh.bundle.patch` → `cordis.patch.yml`)
    inserts two Loader rows:
@@ -97,7 +114,7 @@ point them at.
      `thresholdChars: 8192`, `headChars: 4096`, `tailChars: 1024`;
    - `personal-bot-memory`, which loads `dsh-personal-bot/tools`.
 
-4. Start it: click **工作台 / Workbench** in the left sidebar, or choose
+4. Start it: click **个人助手 / Personal Bot** in the left sidebar, or choose
    **Personal Bot** as the preset of a new session. The sidebar entry opens the
    launcher page; it does not create a session by itself.
 
@@ -133,7 +150,7 @@ The Web half registers into these DSH slots:
 ### Left sidebar entry
 
 Registered in `sidebar.panellist` with id `personal-bot`, `order: -1`, locale
-label **工作台 / Workbench**, and the bot icon (also the package icon).
+label **个人助手 / Personal Bot**, and the bot icon (also the package icon).
 Selecting it mounts the launcher page above.
 
 ### Launcher page
