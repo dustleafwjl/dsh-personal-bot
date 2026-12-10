@@ -179,6 +179,36 @@ test('reports a version/capability handshake and rejects non-POST answer with a 
   assert.deepEqual(JSON.parse(wrongMethod.body), { ok: false, error: 'POST required', code: 'method-not-allowed' })
 })
 
+test('creates the dedicated assistant workspace and validates a project directory', async (t) => {
+  const { home, route } = await harness(t)
+  const created = await call(route, 'POST', '/plugins/dsh-personal-bot/assistant-workspace')
+  assert.equal(created.status, 200)
+  const createdPayload = JSON.parse(created.body)
+  assert.equal(createdPayload.ok, true)
+  assert.equal(createdPayload.path, path.join(home, 'personal-bot-workspace'))
+  assert.ok(await fs.stat(createdPayload.path))
+
+  const good = await call(
+    route,
+    'POST',
+    '/plugins/dsh-personal-bot/workspace-check',
+    { host: '127.0.0.1:56189', 'content-type': 'application/json' },
+    { path: home },
+  )
+  assert.equal(good.status, 200)
+  assert.equal(JSON.parse(good.body).ok, true)
+
+  const missing = await call(
+    route,
+    'POST',
+    '/plugins/dsh-personal-bot/workspace-check',
+    { host: '127.0.0.1:56189', 'content-type': 'application/json' },
+    { path: path.join(home, 'does-not-exist') },
+  )
+  assert.equal(missing.status, 400)
+  assert.match(JSON.parse(missing.body).error, /目录不存在或不可写/)
+})
+
 test('imports a hand-edited brief and answers an open question inline', async (t) => {
   const followups = []
   const { home, route } = await harness(t, {

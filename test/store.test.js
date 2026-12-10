@@ -659,6 +659,7 @@ test('personal_bot_create_session creates a visible workspace session and sends 
   const tools = new Map()
   const createdRequests = []
   const prompts = []
+  let actualCwd = dir
   const ctx = {
     tools: {
       register(definition) {
@@ -673,7 +674,7 @@ test('personal_bot_create_session creates a visible workspace session and sends 
       if (name === 'workspaceRegistry') {
         return {
           list: () => [
-            { workspaceId: 'w-app', title: 'App', path: 'D:\\work\\app', sessionIds: [] },
+            { id: 'w-app', title: 'App', path: dir, sessionIds: [] },
           ],
         }
       }
@@ -686,6 +687,13 @@ test('personal_bot_create_session creates a visible workspace session and sends 
           async prompt(request) {
             prompts.push(request)
             return { accepted: true }
+          },
+        }
+      }
+      if (name === 'sessionQuery') {
+        return {
+          async readSession() {
+            return { session: { cwd: actualCwd } }
           },
         }
       }
@@ -702,7 +710,7 @@ test('personal_bot_create_session creates a visible workspace session and sends 
   const result = await call(
     tools,
     'personal_bot_create_session',
-    { project: 'D:\\work\\app', task: '修登录页并跑测试' },
+    { project: dir, task: '修登录页并跑测试' },
     exec,
   )
   assert.equal(result.created, true)
@@ -711,6 +719,18 @@ test('personal_bot_create_session creates a visible workspace session and sends 
   assert.equal(createdRequests[0].agentPreset, 'standard')
   assert.equal(prompts[0].sessionId, 'session-visible-1')
   assert.match(prompts[0].content[0].text, /修登录页/)
+  actualCwd = 'C:\\Users\\somebody\\.dsh\\profiles\\desktop'
+  const mismatch = await call(
+    tools,
+    'personal_bot_create_session',
+    { project: dir, task: '这个任务不应发出' },
+    exec,
+  )
+  assert.equal(mismatch.created, true)
+  assert.equal(mismatch.workspaceMismatch, true)
+  assert.equal(mismatch.taskSent, false)
+  assert.match(mismatch.text, /而不是请求的项目路径/)
+  assert.equal(prompts.length, 1)
   await assert.rejects(
     () =>
       call(

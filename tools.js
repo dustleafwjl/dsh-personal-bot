@@ -8,7 +8,7 @@
  */
 import { randomUUID } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
+import { accessSync, constants as fsConstants, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { classifyReleaseFailure, releaseConfirmation, validateReleaseConfirmation } from './lib/release.js'
 import { auditQuestionCoverage, findQuestionLikeSentences } from './lib/hitl.js'
@@ -1456,16 +1456,62 @@ function createTools(store, ctx) {
         return { text: `没有找到项目「${project}」，未创建会话。`, created: false }
       }
       const workspace = matches[0]
+      const workspaceId = workspace.id ?? workspace.workspaceId
+      if (!workspaceId) {
+        throw new Error(`项目「${workspace.title}」没有可用的 Host workspace id，拒绝创建会话。`)
+      }
+      try {
+        const stat = statSync(workspace.path)
+        if (!stat.isDirectory()) throw new Error('路径不是目录')
+        accessSync(workspace.path, fsConstants.W_OK)
+      } catch (error) {
+        throw new Error(`目标项目目录不可用：${workspace.path}（${String(error?.message ?? error)}）`)
+      }
       const controller = ctx.get?.('sessionController')
       if (!controller || typeof controller.create !== 'function' || typeof controller.prompt !== 'function') {
         throw new Error('当前 DSH 进程没有可用的 sessionController.create/prompt。')
       }
       const created = await controller.create({
-        workspaceId: workspace.workspaceId,
+        workspaceId,
         agentPreset: requestedPreset,
       })
       const sessionId = created?.sessionId
       if (!sessionId) throw new Error('创建会话失败：没有返回 sessionId。')
+      const normalizePath = (value) =>
+        String(value ?? '')
+          .trim()
+          .replaceAll('/', '\\')
+          .replace(/\\+$/, '')
+          .toLowerCase()
+      let actualPath = null
+      let readbackError = null
+      try {
+        const query = ctx.get?.('sessionQuery')
+        if (!query || typeof query.readSession !== 'function') {
+          readbackError = '当前 Host 没有 sessionQuery.readSession，无法回读会话工作区'
+        } else {
+          const snapshot = await query.readSession(sessionId)
+          actualPath = snapshot?.session?.cwd ?? null
+        }
+      } catch (error) {
+        readbackError = String(error?.message ?? error)
+      }
+      if (readbackError || !actualPath || normalizePath(actualPath) !== normalizePath(workspace.path)) {
+        return {
+          text: [
+            `已创建会话 ${sessionId}，但回读到的 cwd 是「${actualPath ?? '未知'}」`,
+            `而不是请求的项目路径「${workspace.path}」。`,
+            readbackError ? `回读失败：${readbackError}` : '会话已存在，但可能没有落到目标工作区。',
+            '可处理：在左侧确认该会话实际所在工作区；不要把它当成目标项目的会话继续派活，必要时归档/删除后重试。',
+          ].join('\n'),
+          created: true,
+          sessionId,
+          workspace: workspace.title,
+          taskSent: false,
+          workspaceMismatch: true,
+          actualPath,
+        }
+      }
       const waiter = waitForSessionEnd(ctx, {
         targetSessionId: sessionId,
         originSessionId,
@@ -1495,6 +1541,7 @@ function createTools(store, ctx) {
           `已在项目「${workspace.title}」（${workspace.path}）新建可见会话。`,
           `会话 ID：${sessionId}`,
           `预设：${created.agentPreset ?? requestedPreset}`,
+          `回读工作区：${actualPath}`,
           `首条任务已投递；用户可在左侧该工作区看到这条会话并点开/插话/监督。`,
           waiter.installed ? '该会话结束时，内部回执会自动回到本对话。' : '注意：当前进程没有安装跨会话通知监听。',
         ].join('\n'),

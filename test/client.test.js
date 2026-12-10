@@ -145,8 +145,8 @@ test('client half registers the sidebar entry, the main page and its dictionarie
 
   assert.equal(localeRegistrations.length, 1)
   assert.equal(localeRegistrations[0].namespace, 'personal-bot')
-  assert.equal(localeRegistrations[0].dictionaries.zh.nav, '个人助手')
-  assert.equal(localeRegistrations[0].dictionaries.en.nav, 'Personal Bot')
+  assert.equal(localeRegistrations[0].dictionaries.zh.nav, '工作台')
+  assert.equal(localeRegistrations[0].dictionaries.en.nav, 'Workbench')
 
   const main = slotRegistrations.find((item) => item.options.name === 'main')
   assert.ok(main, 'registers the main panel')
@@ -158,7 +158,7 @@ test('client half registers the sidebar entry, the main page and its dictionarie
   assert.equal(panel.options.id, 'personal-bot')
   assert.equal(panel.options.order, -1)
   assert.equal(typeof panel.options.label, 'function')
-  assert.equal(panel.options.label(), '个人助手')
+  assert.equal(panel.options.label(), '工作台')
   assert.equal(typeof panel.component, 'function')
 
   const launcherInjects = main.options.inject()
@@ -167,7 +167,7 @@ test('client half registers the sidebar entry, the main page and its dictionarie
   const rightBody = slotRegistrations.find(
     (item) => item.options.name === 'sidebar.right.pane.tab' && item.options.key === 'dsh-personal-bot-status',
   )
-  assert.ok(rightBody, 'registers the assistant status drawer body')
+  assert.ok(rightBody, 'registers the Workbench drawer body')
   const rightInjects = rightBody.options.inject()
   assert.equal(typeof rightInjects.openSession, 'function')
   assert.equal(typeof rightInjects.closeDrawer, 'function')

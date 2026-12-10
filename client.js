@@ -8,6 +8,8 @@ window.__ModuleLoader__.load({
     const ROUTE = '/plugins/dsh-personal-bot/state'
 const HOST_INFO_ROUTE = '/plugins/dsh-personal-bot/version'
 const EXPECTED_HOST_API = 2
+const STATUS_NAME_ZH = '工作台'
+const STATUS_NAME_EN = 'Workbench'
     const STATUS_TAB_IDS = ['workspaces', 'sessions', 'spaces', 'ledger', 'settings']
     const STATUS_TAB_LABEL_KEYS = {
       workspaces: 'tabWorkspaces',
@@ -87,12 +89,12 @@ const EXPECTED_HOST_API = 2
     /* ---------------------------------------------------------------- */
 
     const zh = {
-      nav: '个人助手',
+      nav: STATUS_NAME_ZH,
       title: '个人助手',
       subtitle: 'Super Agent · 统管所有工作区、项目与会话',
-      statusNav: '助手状态',
-      statusTitle: '助手状态',
-      statusSubtitle: '工作区、会话、项目记忆与设置',
+      statusNav: STATUS_NAME_ZH,
+      statusTitle: STATUS_NAME_ZH,
+      statusSubtitle: '调度视角：谁在跑、卡在哪、等你定什么',
       opening: '正在打开个人助手会话…',
       launchSubtitle: '你的 Super Agent · 统管所有工作区、项目与会话，不需要选项目',
       launchPlaceholder: '描述你想让 Personal Bot 做的事…',
@@ -101,19 +103,20 @@ const EXPECTED_HOST_API = 2
       launchSending: '发送中…',
       launchError: '发送失败',
       railRunning: '运行中会话',
-      railWaiting: '待你处理',
+      railWaiting: '待决策',
       railSpaces: '活跃事项',
       railRules: '现行规则',
-      railQuestions: '待答问题',
-      viewStatus: '查看助手状态',
-      drawerSubtitle: '在跑什么、等你什么',
+      railQuestions: '待决策',
+      viewStatus: `查看${STATUS_NAME_ZH}`,
+      drawerSubtitle: '在跑什么、待决策什么',
       close: '关闭',
       runningNow: '正在运行',
       nothingRunning: '当前没有运行中的会话',
-      waitingYou: '等你决定',
+      waitingYou: '待决策',
       waitingModel: '等模型/工具',
-      waitingDecision: '等你决定',
-      nothingWaiting: '当前没有等你拍板的事项',
+      waitingDecision: '待决策',
+      nothingWaiting: '当前没有待决策事项',
+      sessionWaitSuffix: ' 待决策',
       openSession: '打开会话',
       settings: '设置',
       settingsAssistant: '助手与通知',
@@ -136,16 +139,23 @@ const EXPECTED_HOST_API = 2
       hostChecking: '正在检查后台版本…',
       hostOutdated: '界面与后台版本不一致，请重启应用后再试。',
       hostCapabilities: '内联回复、发布执行、新建会话、按项目问话需要重启后恢复。',
-      history: '历史',
-      historyEmpty: '还没有已处理的待决问题',
+      history: '历史决策',
+      historyEmpty: '还没有已处理的决策',
       expand: '展开',
       collapse: '收起',
-      answerSaved: '已记录回答；这条已移入历史。',
+      answerSaved: '已记录回答；这条已移入历史决策。',
       statusOpen: '未决',
       statusAnswered: '已答',
       statusShelved: '已搁置',
       statusExpired: '已过期',
       settingsData: '数据与诊断',
+      settingsWorkspace: '助手工作区',
+      workspaceDedicated: '使用专属工作区（默认）',
+      workspaceProject: '指定已有项目目录',
+      workspaceOnlyNew: '仅影响新建的 Personal Bot 会话；已有会话不移动。',
+      workspaceSaved: '助手工作区设置已保存。',
+      workspaceError: '无法使用该目录，已回退到专属工作区：',
+      assistantWorkspaceName: '助手空间',
       projectSection: '项目',
       noProjectMatch: '没有匹配的项目',
       limitTitle: '能力与限制',
@@ -176,7 +186,7 @@ const EXPECTED_HOST_API = 2
       newChat: '新对话',
       running: '运行中',
       idle: '空闲',
-      waiting: '待你处理',
+      waiting: '待决策',
       pinned: '已固定',
       noWorkspaces: '还没有工作区。在左下角添加项目目录后，这里会显示它们。',
       noSessions: '还没有会话。',
@@ -238,7 +248,7 @@ const EXPECTED_HOST_API = 2
       expires: '到期',
       statusQueued: '排队',
       statusRunning: '进行中',
-      statusAwaiting: '等用户',
+      statusAwaiting: '待决策',
       statusCompleted: '已完成',
       statusCanceled: '已取消',
       statusTakeover: '已接管',
@@ -254,12 +264,12 @@ const EXPECTED_HOST_API = 2
     }
 
     const en = {
-      nav: 'Personal Bot',
+      nav: STATUS_NAME_EN,
       title: 'Personal Bot',
       subtitle: 'Super Agent · manages every workspace, project and session',
-      statusNav: 'Assistant status',
-      statusTitle: 'Assistant status',
-      statusSubtitle: 'Workspaces, sessions, project memory and settings',
+      statusNav: STATUS_NAME_EN,
+      statusTitle: STATUS_NAME_EN,
+      statusSubtitle: 'Dispatch view: who is running, where it is stuck, what needs your decision',
       opening: 'Opening the Personal Bot session…',
       launchSubtitle: 'Your Super Agent · manages every workspace, project and session — no project picker',
       launchPlaceholder: 'Describe what you want Personal Bot to do…',
@@ -268,19 +278,20 @@ const EXPECTED_HOST_API = 2
       launchSending: 'Sending…',
       launchError: 'Send failed',
       railRunning: 'Running sessions',
-      railWaiting: 'Need you',
+      railWaiting: 'Pending decisions',
       railSpaces: 'Active spaces',
       railRules: 'Active rules',
-      railQuestions: 'Open questions',
-      viewStatus: 'View assistant status',
-      drawerSubtitle: 'What is running, what needs you',
+      railQuestions: 'Pending decisions',
+      viewStatus: `View ${STATUS_NAME_EN}`,
+      drawerSubtitle: 'What is running and what needs a decision',
       close: 'Close',
       runningNow: 'Running now',
       nothingRunning: 'No sessions are running',
-      waitingYou: 'waiting for you',
+      waitingYou: 'pending decision',
       waitingModel: 'waiting for model/tool',
-      waitingDecision: 'Waiting for you',
-      nothingWaiting: 'Nothing needs your decision',
+      waitingDecision: 'Pending decisions',
+      nothingWaiting: 'No pending decisions',
+      sessionWaitSuffix: ' · pending decision',
       openSession: 'Open session',
       settings: 'Settings',
       settingsAssistant: 'Assistant and notifications',
@@ -303,16 +314,23 @@ const EXPECTED_HOST_API = 2
       hostChecking: 'Checking the background version…',
       hostOutdated: 'The interface and background version do not match. Restart the app and try again.',
       hostCapabilities: 'Inline replies, release execution, new visible sessions and project questions return after restart.',
-      history: 'History',
-      historyEmpty: 'No resolved questions yet',
+      history: 'Decision history',
+      historyEmpty: 'No resolved decisions yet',
       expand: 'Expand',
       collapse: 'Collapse',
-      answerSaved: 'Answer saved; this item moved to history.',
+      answerSaved: 'Answer saved; this item moved to decision history.',
       statusOpen: 'open',
       statusAnswered: 'answered',
       statusShelved: 'shelved',
       statusExpired: 'expired',
       settingsData: 'Data and diagnostics',
+      settingsWorkspace: 'Assistant workspace',
+      workspaceDedicated: 'Use the dedicated workspace (default)',
+      workspaceProject: 'Use an existing project directory',
+      workspaceOnlyNew: 'Affects only new Personal Bot sessions; existing sessions are not moved.',
+      workspaceSaved: 'Assistant workspace setting saved.',
+      workspaceError: 'That directory is unusable; fell back to the dedicated workspace: ',
+      assistantWorkspaceName: 'Assistant space',
       projectSection: 'Projects',
       noProjectMatch: 'No matching project',
       limitTitle: 'Capabilities and limits',
@@ -343,7 +361,7 @@ const EXPECTED_HOST_API = 2
       newChat: 'New chat',
       running: 'Running',
       idle: 'Idle',
-      waiting: 'Needs you',
+      waiting: 'Pending decision',
       pinned: 'Pinned',
       noWorkspaces: 'No workspaces yet. Add a project directory in the sidebar and it appears here.',
       noSessions: 'No sessions yet.',
@@ -405,7 +423,7 @@ const EXPECTED_HOST_API = 2
       expires: 'Expires',
       statusQueued: 'Queued',
       statusRunning: 'Running',
-      statusAwaiting: 'Waiting for user',
+      statusAwaiting: 'Pending decision',
       statusCompleted: 'Completed',
       statusCanceled: 'Canceled',
       statusTakeover: 'Taken over',
@@ -614,6 +632,13 @@ button.pb-drawer-row:hover .pb-drawer-row-main strong{color:var(--dsw-alias-bran
 .pb-drawer-history-meta{display:flex;gap:10px;margin-top:4px;color:var(--dsw-alias-label-tertiary);font-size:11px}
 .pb-drawer-history-answer{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;margin-top:4px;color:var(--dsw-alias-label-secondary);font-size:12px;line-height:1.5;white-space:pre-wrap;word-break:break-word}
 .pb-drawer-history-answer.is-expanded{display:block;-webkit-line-clamp:unset}
+.pb-modal-backdrop{position:fixed;inset:0;z-index:80;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.45);padding:24px}
+.pb-modal{width:min(520px,calc(100vw - 32px));max-height:min(720px,calc(100vh - 48px));overflow:auto;background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);border:1px solid var(--dsw-alias-border-l1);border-radius:12px;box-shadow:0 18px 60px rgba(0,0,0,.35);padding:16px 18px}
+.pb-modal-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding-bottom:8px;border-bottom:1px solid var(--dsw-alias-border-l1)}
+.pb-modal-head h2{margin:0;font-size:14px;font-weight:600}
+.pb-modal-body{padding-top:4px}
+.pb-modal-body .pb-drawer-section:first-child{margin-top:8px}
+@media (max-width:700px){.pb-modal-backdrop{align-items:stretch;padding:0}.pb-modal{width:100%;max-height:none;height:100%;border-radius:0;padding:18px}}
 .pb-drawer-banner{margin:8px 0 0;padding:8px 9px;border:1px solid var(--dsw-alias-border-l1);border-left:3px solid var(--dsw-alias-brand-primary);border-radius:5px;color:var(--dsw-alias-label-secondary);font-size:12px;line-height:1.5}
 .pb-drawer-error{margin:6px 0 0;color:var(--dsw-alias-label-secondary);font-size:12px;line-height:1.5}
 .pb-drawer-wait{border-bottom:1px solid var(--dsw-alias-border-l1)}
@@ -630,6 +655,7 @@ button.pb-drawer-row:hover .pb-drawer-row-main strong{color:var(--dsw-alias-bran
 .pb-drawer-setting:last-of-type{border-bottom:0}
 .pb-drawer-setting.is-disabled{color:var(--dsw-alias-label-tertiary)}
 .pb-drawer-muted{color:var(--dsw-alias-label-tertiary);font-size:12px;white-space:nowrap}
+.pb-drawer-hint{margin:6px 0 0;color:var(--dsw-alias-label-tertiary);font-size:11.5px;line-height:1.5;white-space:normal}
 .pb-drawer-setting select{max-width:130px;background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-primary);border:1px solid var(--dsw-alias-border-l1);border-radius:6px;padding:3px 6px;font:inherit;font-size:12px}
 .pb-drawer-setting input[type=checkbox]{accent-color:var(--dsw-alias-brand-primary);width:14px;height:14px}
 .pb-drawer-text-button{appearance:none;border:0;background:transparent;color:var(--dsw-alias-brand-primary);font:inherit;font-size:12px;cursor:pointer;padding:2px 0}
@@ -1405,6 +1431,34 @@ button.pb-drawer-row:hover .pb-drawer-row-main strong{color:var(--dsw-alias-bran
     let openStatusAction
 
     const SESSION_KEY = 'personal-bot.session'
+    const WORKSPACE_MODE_KEY = 'personal-bot.workspace-mode'
+    const WORKSPACE_ID_KEY = 'personal-bot.workspace-id'
+
+    function readWorkspaceMode() {
+      try {
+        return localStorage.getItem(WORKSPACE_MODE_KEY) === 'project' ? 'project' : 'dedicated'
+      } catch {
+        return 'dedicated'
+      }
+    }
+
+    function readWorkspaceId() {
+      try {
+        return localStorage.getItem(WORKSPACE_ID_KEY) || ''
+      } catch {
+        return ''
+      }
+    }
+
+    function storeWorkspaceChoice(mode, workspaceId) {
+      try {
+        localStorage.setItem(WORKSPACE_MODE_KEY, mode === 'project' ? 'project' : 'dedicated')
+        if (mode === 'project' && workspaceId) localStorage.setItem(WORKSPACE_ID_KEY, workspaceId)
+        else localStorage.removeItem(WORKSPACE_ID_KEY)
+      } catch {
+        /* storage can be unavailable */
+      }
+    }
 
     function readStoredSession() {
       try {
@@ -1481,6 +1535,18 @@ button.pb-drawer-row:hover .pb-drawer-row-main strong{color:var(--dsw-alias-bran
       const snap = useSnapshot()
       const data = snap.data
       const [settings, setSettings] = React.useState(false)
+      const gearRef = React.useRef(null)
+      React.useEffect(() => {
+        if (!settings) return undefined
+        const onKeyDown = (event) => {
+          if (event.key === 'Escape') {
+            setSettings(false)
+            requestAnimationFrame(() => gearRef.current?.focus())
+          }
+        }
+        window.addEventListener('keydown', onKeyDown)
+        return () => window.removeEventListener('keydown', onKeyDown)
+      }, [settings])
       const [receipts, setReceipts] = React.useState(receiptsVisible)
       const [reminder, setReminder] = React.useState(readReminderPreference)
       const [copied, setCopied] = React.useState(false)
@@ -1489,6 +1555,10 @@ button.pb-drawer-row:hover .pb-drawer-row-main strong{color:var(--dsw-alias-bran
       const [replyBusy, setReplyBusy] = React.useState(false)
       const [replyError, setReplyError] = React.useState(null)
       const [replyNotice, setReplyNotice] = React.useState(null)
+      const [workspaceMode, setWorkspaceMode] = React.useState(readWorkspaceMode)
+      const [workspaceId, setWorkspaceId] = React.useState(readWorkspaceId)
+      const [workspaceError, setWorkspaceError] = React.useState(null)
+      const [workspaceSaving, setWorkspaceSaving] = React.useState(false)
       const [historyOpen, setHistoryOpen] = React.useState(false)
       const [expandedQuestions, setExpandedQuestions] = React.useState(() => new Set())
       const [expandedAnswers, setExpandedAnswers] = React.useState(() => new Set())
@@ -1547,7 +1617,7 @@ button.pb-drawer-row:hover .pb-drawer-row-main strong{color:var(--dsw-alias-bran
         ...waitingSessions.map((session) => ({
           key: `session:${session.id}`,
           kind: 'session',
-          text: `${session.title || session.displayTitle || t('noSessionTitle')} 在等你决定`,
+          text: `${session.title || session.displayTitle || t('noSessionTitle')}${t('sessionWaitSuffix')}`,
           space: session.workspace?.title || t('ungrouped'),
           sessionId: session.id,
         })),
@@ -1657,6 +1727,52 @@ button.pb-drawer-row:hover .pb-drawer-row-main strong{color:var(--dsw-alias-bran
         setReminder(event.target.value)
         setReminderPreference(event.target.value)
       }
+      const saveWorkspaceMode = async (mode, id) => {
+        if (workspaceSaving) return
+        setWorkspaceSaving(true)
+        setWorkspaceError(null)
+        try {
+          if (mode === 'project') {
+            const picked = inventory.workspaces.find((workspace) => workspace.workspaceId === id)
+            if (!picked) throw new Error(t('workspaceError') + '未选择项目')
+            const checked = await fetch('/plugins/dsh-personal-bot/workspace-check', {
+              method: 'POST',
+              headers: { 'content-type': 'application/json' },
+              body: JSON.stringify({ path: picked.path }),
+            })
+            let result = {}
+            try {
+              result = await checked.json()
+            } catch {
+              result = {}
+            }
+            if (!checked.ok || result.ok !== true) {
+              throw new Error(result.error || t('workspaceError'))
+            }
+          } else {
+            const created = await fetch('/plugins/dsh-personal-bot/assistant-workspace', { method: 'POST' })
+            let result = {}
+            try {
+              result = await created.json()
+            } catch {
+              result = {}
+            }
+            if (!created.ok || result.ok !== true) {
+              throw new Error(result.error || t('workspaceError'))
+            }
+          }
+          setWorkspaceMode(mode)
+          setWorkspaceId(id || '')
+          storeWorkspaceChoice(mode, id)
+        } catch (error) {
+          setWorkspaceError(`${t('workspaceError')}${String(error?.message ?? error)}`)
+          setWorkspaceMode('dedicated')
+          setWorkspaceId('')
+          storeWorkspaceChoice('dedicated', '')
+        } finally {
+          setWorkspaceSaving(false)
+        }
+      }
 
       const header = h(
         'header',
@@ -1673,6 +1789,7 @@ button.pb-drawer-row:hover .pb-drawer-row-main strong{color:var(--dsw-alias-bran
           h(
             'button',
             {
+              ref: gearRef,
               type: 'button',
               className: `pb-drawer-action${settings ? ' is-active' : ''}`,
               title: t('settings'),
@@ -1684,13 +1801,37 @@ button.pb-drawer-row:hover .pb-drawer-row-main strong{color:var(--dsw-alias-bran
         ),
       )
 
-      if (settings) {
-        return h(
-          'div',
-          { className: 'pb-drawer' },
-          h('style', null, CSS),
-          header,
-          h(
+      const closeSettings = () => {
+        setSettings(false)
+        requestAnimationFrame(() => gearRef.current?.focus())
+      }
+      const settingsModal = settings
+        ? h(
+            'div',
+            {
+              className: 'pb-modal-backdrop',
+              onClick: (event) => {
+                if (event.target === event.currentTarget) closeSettings()
+              },
+            },
+            h(
+              'div',
+              {
+                className: 'pb-modal',
+                role: 'dialog',
+                'aria-modal': 'true',
+                onClick: (event) => event.stopPropagation(),
+              },
+              h(
+                'header',
+                { className: 'pb-modal-head' },
+                h('h2', null, t('settings')),
+                h('button', { type: 'button', className: 'pb-drawer-action', title: t('close'), onClick: closeSettings }, '×'),
+              ),
+              h(
+                'div',
+                { className: 'pb-modal-body' },
+                h(
             'section',
             { className: 'pb-drawer-section' },
             h('h3', null, t('settingsAssistant')),
@@ -1729,6 +1870,62 @@ button.pb-drawer-row:hover .pb-drawer-row-main strong{color:var(--dsw-alias-bran
           h(
             'section',
             { className: 'pb-drawer-section' },
+            h('h3', null, t('settingsWorkspace')),
+            h(
+              'label',
+              { className: 'pb-drawer-setting' },
+              h('span', null, t('workspaceDedicated')),
+              h('input', {
+                type: 'radio',
+                name: 'pb-workspace-mode',
+                checked: workspaceMode === 'dedicated',
+                disabled: workspaceSaving,
+                onChange: () => saveWorkspaceMode('dedicated', ''),
+              }),
+            ),
+            h(
+              'label',
+              { className: 'pb-drawer-setting' },
+              h('span', null, t('workspaceProject')),
+              h('input', {
+                type: 'radio',
+                name: 'pb-workspace-mode',
+                checked: workspaceMode === 'project',
+                disabled: workspaceSaving,
+                onChange: () =>
+                  saveWorkspaceMode('project', workspaceId || inventory.workspaces[0]?.workspaceId || ''),
+              }),
+            ),
+            h(
+              'select',
+              {
+                value: workspaceId,
+                disabled: workspaceSaving || workspaceMode !== 'project',
+                onChange: (event) => saveWorkspaceMode('project', event.target.value),
+              },
+              h('option', { value: '' }, t('workspaceProject')),
+              inventory.workspaces.map((workspace) =>
+                h(
+                  'option',
+                  { key: workspace.workspaceId, value: workspace.workspaceId },
+                  workspace.title === t('assistantWorkspaceName')
+                    ? `${workspace.title} · ${t('workspaceDedicated')}`
+                    : workspace.title,
+                ),
+              ),
+            ),
+            h('p', { className: 'pb-drawer-hint' }, t('workspaceOnlyNew')),
+            data?.assistantWorkspace?.path
+              ? h('code', { className: 'pb-drawer-path' }, data.assistantWorkspace.path)
+              : null,
+            data?.assistantWorkspaceError
+              ? h('p', { className: 'pb-drawer-error' }, data.assistantWorkspaceError)
+              : null,
+            workspaceError ? h('p', { className: 'pb-drawer-error' }, workspaceError) : null,
+          ),
+          h(
+            'section',
+            { className: 'pb-drawer-section' },
             h('h3', null, t('settingsData')),
             h(
               'div',
@@ -1742,8 +1939,10 @@ button.pb-drawer-row:hover .pb-drawer-row-main strong{color:var(--dsw-alias-bran
             ),
             h('code', { className: 'pb-drawer-path' }, data?.dataDir || '…'),
           ),
-        )
-      }
+        ),
+      )
+    )
+      : null
 
       return h(
         'div',
@@ -1988,6 +2187,7 @@ button.pb-drawer-row:hover .pb-drawer-row-main strong{color:var(--dsw-alias-bran
                 })
             : null,
         ),
+        settingsModal,
       )
     }
 
@@ -2050,16 +2250,12 @@ button.pb-drawer-row:hover .pb-drawer-row-main strong{color:var(--dsw-alias-bran
         0,
       )
       const activeRules = (snap.data?.ledger ?? []).filter((entry) => entry.status === 'active').length
-      const defaultWorkspaceId =
-        inventory.workspaces.find((workspace) => /默认|default/i.test(workspace.title))?.workspaceId ??
-        inventory.workspaces[0]?.workspaceId
-
       const send = () => {
         const value = text.trim()
         if (!value || mode === 'sending') return
         setError(null)
         setMode('sending')
-        Promise.resolve(props.startPersonalChat?.(value, defaultWorkspaceId)).catch((failure) => {
+        Promise.resolve(props.startPersonalChat?.(value)).catch((failure) => {
           setError(String(failure?.message ?? failure))
           setMode('ready')
         })
@@ -2655,14 +2851,59 @@ button.pb-drawer-row:hover .pb-drawer-row-main strong{color:var(--dsw-alias-bran
         startPersonalChatAction = async (text, workspaceId) => {
           if (!ctx.uiWorkspace) throw new Error('client workspace service is unavailable')
           if (!ctx.sessions) throw new Error('client session service is unavailable')
-          if (!workspaceId) {
-            ctx.uiWorkspace.startSession(undefined, {
-              agentPreset: 'personal-bot',
-              prompt: text,
-              whenDraftExists: 'replace',
-            })
-            return
+          const workspaces = ctx.get?.('workspaces')
+          const ensureAssistantWorkspace = async () => {
+            if (!workspaces || typeof workspaces.create !== 'function') {
+              throw new Error('当前客户端不支持工作区管理，无法创建助手空间。')
+            }
+            const response = await fetch('/plugins/dsh-personal-bot/assistant-workspace', { method: 'POST' })
+            let data = {}
+            try {
+              data = await response.json()
+            } catch {
+              data = {}
+            }
+            if (!response.ok || data.ok !== true || !data.path) {
+              throw new Error(data.error || '无法创建助手工作区，请检查 DSH 数据目录权限。')
+            }
+            let created
+            try {
+              created = await workspaces.create({ path: data.path })
+            } catch (error) {
+              const existing = workspaces.list?.getSnapshot?.()?.items?.find((item) => item.path === data.path)
+              if (!existing) throw error
+              created = existing
+            }
+            const id = created?.workspaceId ?? created?.id
+            if (!id) throw new Error('助手工作区创建后没有返回 workspaceId。')
+            try {
+              await workspaces.rename?.(id, translate?.('assistantWorkspaceName') ?? '助手空间')
+            } catch {
+              /* the directory name is still usable */
+            }
+            return id
           }
+          const resolveWorkspace = async () => {
+            if (readWorkspaceMode() === 'project') {
+              const wanted = readWorkspaceId()
+              const items = workspaces?.list?.getSnapshot?.()?.items ?? []
+              const picked = items.find((item) => item.workspaceId === wanted)
+              if (picked) {
+                try {
+                  const checked = await fetch('/plugins/dsh-personal-bot/workspace-check', {
+                    method: 'POST',
+                    headers: { 'content-type': 'application/json' },
+                    body: JSON.stringify({ path: picked.path }),
+                  })
+                  if (checked.ok) return picked.workspaceId
+                } catch {
+                  /* fall through to the dedicated workspace */
+                }
+              }
+            }
+            return ensureAssistantWorkspace()
+          }
+          if (!workspaceId) workspaceId = await resolveWorkspace()
           const sessionId = await ctx.uiWorkspace.connectWorkspace(workspaceId, { agentPreset: 'personal-bot' })
           if (!sessionId) throw new Error('could not create the Personal Bot session')
           storeSession(sessionId)

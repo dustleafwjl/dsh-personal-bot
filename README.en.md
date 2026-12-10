@@ -7,14 +7,14 @@ preset plus the Web surfaces around it. The intended workflow is one long-lived
 conversation instead of a pile of session tabs: you state a goal, Personal Bot
 files it as a *space*, delegates the actual work to subagents (possibly in other
 projects), verifies what comes back, and writes the durable result to disk. A
-right-side drawer shows what is running and what is waiting for you.
+right-side drawer shows what is running and what needs a decision.
 
 The bundle contributes:
 
 - the **Personal Bot** agent preset (id `personal-bot`) with its coordinator
   persona and tool set;
 - a left-sidebar entry and a New-Session-like launcher page;
-- a conversation-header action and the **Assistant status** drawer;
+- a conversation-header action and the **Workbench** drawer;
 - 22 `personal_bot_*` tools and the `/personal-bot` command;
 - a hidden cross-session receipt channel, so a continued session's result
   returns to the coordinator without appearing in the chat.
@@ -31,7 +31,7 @@ point them at.
   - [Left sidebar entry](#left-sidebar-entry)
   - [Launcher page](#launcher-page)
   - [Conversation header action](#conversation-header-action)
-  - [Assistant status drawer](#assistant-status-drawer)
+  - [Workbench drawer](#workbench-drawer)
   - [Settings (gear)](#settings-gear)
   - [What is not on these surfaces](#what-is-not-on-these-surfaces)
 - [The `@` project source](#the--project-source)
@@ -97,7 +97,7 @@ point them at.
      `thresholdChars: 8192`, `headChars: 4096`, `tailChars: 1024`;
    - `personal-bot-memory`, which loads `dsh-personal-bot/tools`.
 
-4. Start it: click **个人助手 / Personal Bot** in the left sidebar, or choose
+4. Start it: click **工作台 / Workbench** in the left sidebar, or choose
    **Personal Bot** as the preset of a new session. The sidebar entry opens the
    launcher page; it does not create a session by itself.
 
@@ -133,7 +133,7 @@ The Web half registers into these DSH slots:
 ### Left sidebar entry
 
 Registered in `sidebar.panellist` with id `personal-bot`, `order: -1`, locale
-label **个人助手** / **Personal Bot**, and the bot icon (also the package icon).
+label **工作台 / Workbench**, and the bot icon (also the package icon).
 Selecting it mounts the launcher page above.
 
 ### Launcher page
@@ -142,7 +142,7 @@ A New-Session-like surface. It never creates a session merely by being opened.
 
 - While the workspace/session inventories load it shows a spinner.
 - If a Personal Bot session exists, it opens it and, 250 ms later, opens the
-  assistant status drawer. The session it opens is the id saved in
+  Workbench drawer. The session it opens is the id saved in
   `localStorage['personal-bot.session']` when it still exists, otherwise the
   most recently updated Personal Bot session.
 - If no Personal Bot session exists, it stays on the hero + composer.
@@ -159,26 +159,26 @@ A New-Session-like surface. It never creates a session merely by being opened.
 ### Conversation header action
 
 Registered in `conversation.session.header.actions` (id `personal-bot-status`,
-label **助手状态**). It renders **only** for sessions whose agent preset is
+label **工作台 / Workbench**). It renders **only** for sessions whose agent preset is
 `personal-bot` (read from the `agentPreset` projection, with a session-store
 fallback); every other session shows nothing. Clicking it toggles the drawer: if
 the right bar is expanded and already shows this drawer it hides it, otherwise
 it opens the drawer tab.
 
-### Assistant status drawer
+### Workbench drawer
 
 A right-sidebar tab, not a separate page: id `dsh-personal-bot-status`, kind
-`personal-bot-status`, title **助手状态**.
+`personal-bot-status`, title **工作台 / Workbench**.
 
 Content has three parts:
 
-1. **Summary** — three counters: running sessions, active spaces, waiting items.
+1. **Summary** — three counters: running sessions, active spaces, pending decisions.
 2. **正在运行 / Running now** — sessions whose live status is running. Each row
    shows the workspace title, the session title, and elapsed time (from the live
    status `startedAt`, falling back to the session's `updatedAt`). Clicking a row
    opens that session. Empty state: "当前没有运行中的会话" / "No sessions are
    running".
-3. **等你决定 / Waiting for you** — sessions whose live status has
+3. **待决策 / Pending decisions** — sessions whose live status has
    `pendingInteraction`, plus **every** `open` open-question in an **active**
    space's brief. Display does not require a linked session: an open question is
    shown even when the space has no task with a `sessionId`. A pending-interaction
@@ -188,10 +188,10 @@ Content has three parts:
    message, and removes the question from the open list. The question title is
    the question itself (single-line ellipsis, full text on hover); the space name
    is secondary. Long questions/answers clamp to three lines with an
-   expand/collapse control. A collapsed **History** section lists answered,
+   expand/collapse control. A collapsed **Decision history** section lists answered,
    shelved and expired items with question, answer/reason, time and space.
 
-The waiting source is the `/state` snapshot. The Host route imports a hand-edited
+The pending-decision source is the `/state` snapshot. The Host route imports a hand-edited
 `spaces/<id>.md` when that file is newer than `state.json`, then returns the
 snapshot; there is no file watcher, but the 5-second poll picks it up. Filters are
 deliberate: `space.status === 'active'`, `question.status === 'open'`, and the
@@ -202,7 +202,7 @@ It sets the question to `answered`, stores the original answer text, rewrites
 the brief, then sends the answer to the coordinator as an internal
 `personal-bot/notification`-kind followup. That message reaches model context but
 is hidden by the same exclusive chat definition as cross-session receipts, so no
-user bubble appears. The drawer refresh moves the item into **History** and shows
+user bubble appears. The drawer refresh moves the item into **Decision history** and shows
 a saved notice. With no agent to receive the followup it returns
 `delivered: false`; a delivery failure is reported instead of claiming success.
 Answer text is never executed as a command.
@@ -222,7 +222,7 @@ as an overlay; the header toggle only opens the tab.
 
 ### Settings (gear)
 
-The gear switches the drawer to a settings view with three groups:
+The gear opens a **centered modal dialog** (backdrop; closes on Esc, backdrop click or close button; focus returns to the gear and the drawer keeps its scroll position); on narrow screens it becomes a full-screen sheet. Existing groups are preserved: Assistant and notifications, Channels, Assistant workspace, Data and diagnostics.
 
 | Group | Contents | Status |
 |---|---|---|
@@ -230,6 +230,9 @@ The gear switches the drawer to a settings view with three groups:
 | | "提醒时间偏好" / "Reminder time" select: off, daily 09:00, daily 18:00 | saved in `localStorage['personal-bot.reminder']`; no code in this package reads it |
 | 接入渠道 / Channels | WeChat, Email, Other IM | all disabled with "尚未接入" / "Not connected"; no channel code exists |
 | 数据与诊断 / Data and diagnostics | data directory path and a copy button | read from the `/state` snapshot |
+| 助手工作区 / Assistant workspace | "Use the dedicated workspace" or "Use an existing project directory"; project paths are checked for existence/writability | stored in `localStorage['personal-bot.workspace-mode']` / `['personal-bot.workspace-id']`; affects new sessions only, existing sessions are not moved |
+
+The dedicated workspace lives under the dsh data home as `personal-bot-workspace`; it is created and registered idempotently when the plugin loads or the Workbench is first opened, not only when a new session starts. It is titled **助手空间 / Assistant space** in the sidebar. DSH has no custom workspace icon or separate-group API, so the name and dedicated directory are the distinction; an unusable project path falls back to the dedicated workspace and reports the error in Settings.
 
 Showing receipts turns the hidden channel off: while the checkbox is on, the
 exclusive chat definition no longer claims `personal-bot/notification` messages,
@@ -248,7 +251,7 @@ the data directory and are not shared between browsers.
   not to archive/delete/rename either.
 - No channel connections, no cron editor, no full memory page (see
   [Development](#development) for the unused page component).
-- The launcher markup includes a status rail and a "查看助手状态" button, but the
+- The launcher markup includes a status rail and a "查看工作台" button, but the
   stylesheet hides both (`.pb-launch-rail{display:none!important}` and
   `.pb-launch-top{display:none}`), so on the launcher page the drawer is reached
   by opening an existing Personal Bot conversation (automatic) or through the
@@ -331,7 +334,7 @@ Constraints:
 - **Inline answer** — `POST /answer` is the same write-back path: status becomes
   `answered`, the original answer is stored, the brief is rewritten, and the
   answer is sent to the coordinator as an internal hidden followup (not a visible
-  chat message). The drawer moves the item to History and shows a saved notice.
+  chat message). The drawer moves the item to Decision history and shows a saved notice.
 
 `ask_user_question` remains useful for transient UI prompts that do not need
 durable tracking, but it is not a substitute for this mechanism.
@@ -362,7 +365,7 @@ to be readable by the model.
 | `personal_bot_verify_record` | `spaceId*`, `verdict*`, `taskId`, `sessionId`, `evidence[]`, `outstandingIssues[]`, `deliverables[]` | records an independent verification |
 | `personal_bot_verify_amend` | `verificationId*`, `verdict`, `evidence[]`, `outstandingIssues[]`, `deliverables[]` | amends an existing record instead of deleting it |
 | `personal_bot_verify_list` | `spaceId*`, `limit` (1–20, default 8) | recent verification records |
-| `personal_bot_create_session` | `project*`, `task*`, `agentPreset` (standard/minimal/cordis/ptc), `timeoutMinutes` | creates a **visible** session in that workspace, sends the first task, and returns its `sessionId` |
+| `personal_bot_create_session` | `project*`, `task*`, `agentPreset` (standard/minimal/cordis/ptc), `timeoutMinutes` | creates a **visible** session in that workspace, sends the first task, and returns its `sessionId`; reads back the session cwd and refuses to send the task if it differs from the requested path |
 | `personal_bot_session_send` | `sessionId*`, `text*`, `mode` (`queue`/`steer`, default `queue`), `timeoutMinutes` (1–240, default 15) | prompts an existing session; registers the receipt waiter |
 | `personal_bot_ask_project` | `project*`, `question*`, `excludeSessionIds[]`, `timeoutMinutes` | routes a status question to the most relevant existing session in a project |
 | `personal_bot_release_check` | `project*` | read-only npm/git release preflight with a plan token |
@@ -768,16 +771,16 @@ npm test        # node --test "test/*.test.js"
 npm run check   # node --check index.js && node --check lib/store.js
 ```
 
-`npm test` currently runs 36 tests in seven files:
+`npm test` currently runs 37 tests in seven files:
 
 | File | Covers |
 |---|---|
-| `test/store.test.js` (21) | space create/list/get/update, revision conflicts, limits, hand-edited mirror import, unrecognizable-brief backup, corrupt-state recovery, ledger invariants and rollback, verification rules, task attachment, `/personal-bot`, activation beacon vs `package.json` version, inventory, `session_send`, `ask_project`, `create_session`, durable ask/lifecycle/closure gate |
+| `test/store.test.js` (21) | space create/list/get/update, revision conflicts, limits, hand-edited mirror import, unrecognizable-brief backup, corrupt-state recovery, ledger invariants and rollback, verification rules, task attachment, `/personal-bot`, activation beacon vs `package.json` version, inventory, `session_send`, `ask_project`, `create_session` (including cwd read-back mismatch), durable ask/lifecycle/closure gate |
 | `test/hitl.test.js` (2) | question-shaped sentence detection, uncovered-question warnings, covered and non-question text |
 | `test/client.test.js` (1) | boots the client factory with stub React/slots/locale: locale registration, sidebar entry (`order -1`), launcher, drawer tab + title, header action preset gating, hidden notification definition (`exclusive`, no view node), `@` source scope/candidates/no-match/pick/serialize |
 | `test/notifications.test.js` (2) | completed receipt, failed receipt, timeout "still running", late final receipt after a timeout, hidden source kind |
 | `test/release.test.js` (2) | exact confirmation string and validation, failure translation for login/OTP/403/409/network |
-| `test/ui-host.test.js` (6) | snapshot filtering/sorting and stripped bookkeeping, client markers, origin/method/route rejection, missing state, hand-edited brief import + inline answer write-back/delivery, version/capability handshake and non-POST answer rejection |
+| `test/ui-host.test.js` (7) | snapshot filtering/sorting and stripped bookkeeping, client markers, origin/method/route rejection, missing state, hand-edited brief import + inline answer write-back/delivery, version/capability handshake and non-POST answer rejection, assistant workspace creation and project-directory validation |
 | `test/routing.test.js` (2) | relevance beats running activity, explainable keyword matches, refusal/npm-only partial answers rejected, true progress accepted |
 
 If your environment prevents the test runner from spawning child processes

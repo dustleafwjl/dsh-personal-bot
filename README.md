@@ -2,13 +2,13 @@
 
 > English: [README.en.md](README.en.md)
 
-一个 DeepSeek Harness（dsh）插件包，新增 **Personal Bot**（个人助手）：一个协调者型 Agent 预设，以及围绕它的 Web 界面。目标用法是一条长期单线对话，而不是一堆会话标签：你说清目标，Personal Bot 把它记成一个「事项」，把真正的活派给子 Agent（可以跨项目），独立核对回传结果，并把长期结论落到磁盘。右侧抽屉显示现在在跑什么、在等你什么。
+一个 DeepSeek Harness（dsh）插件包，新增 **Personal Bot**：一个协调者型 Agent 预设，以及围绕它的 Web 界面。目标用法是一条长期单线对话，而不是一堆会话标签：你说清目标，Personal Bot 把它记成一个「事项」，把真正的活派给子 Agent（可以跨项目），独立核对回传结果，并把长期结论落到磁盘。右侧抽屉显示现在在跑什么、在等你什么。
 
 它提供：
 
 - **Personal Bot** Agent 预设（id `personal-bot`），带协调者人设与工具集；
 - 左侧栏入口和「新会话式」启动页；
-- 对话头操作项和右侧 **助手状态** 抽屉；
+- 对话头操作项和右侧 **工作台** 抽屉；
 - 22 个 `personal_bot_*` 工具和 `/personal-bot` 命令；
 - 一条隐藏的跨会话回执通道：续接已有会话后，结果回到协调者上下文，但不显示在聊天里。
 
@@ -65,7 +65,7 @@
    - 压缩分组（`isolate: {compaction, toolResultPruner}`）：`compaction-basic`、`command-compact`、`tool-result-pruner`（`thresholdChars: 8192`、`headChars: 4096`、`tailChars: 1024`）；
    - `personal-bot-memory`，即 `dsh-personal-bot/tools`。
 
-4. 开始使用：点左侧栏的 **个人助手 / Personal Bot**，或在新会话里选择 **Personal Bot** 预设。左侧入口打开的是启动页，它本身不会创建会话。
+4. 开始使用：点左侧栏的 **工作台 / Workbench**，或在新会话里选择 **Personal Bot** 预设。左侧入口打开的是启动页，它本身不会创建会话。
 
 ### 什么改动需要什么操作
 
@@ -95,35 +95,35 @@ Web 部分注册到这些 DSH 槽位：
 
 ### 左侧入口
 
-注册在 `sidebar.panellist`：id `personal-bot`、`order: -1`，多语言标签 **个人助手** / **Personal Bot**，图标为机器人图标（同时是包图标）。点它挂载下面的启动页。
+注册在 `sidebar.panellist`：id `personal-bot`、`order: -1`，多语言标签 **工作台** / **Workbench**，图标为机器人图标（同时是包图标）。点它挂载下面的启动页。
 
 ### 启动页
 
 一个「新会话式」界面，仅仅打开它不会创建会话。
 
 - 工作区/会话清单还在加载时显示 loading。
-- 如果已有 Personal Bot 会话，它会直接打开该会话，并在 250 ms 后打开助手状态抽屉。选择顺序是：`localStorage['personal-bot.session']` 里记录且仍然存在的会话 id；否则最近更新的 Personal Bot 会话。
+- 如果已有 Personal Bot 会话，它会直接打开该会话，并在 250 ms 后打开工作台抽屉。选择顺序是：`localStorage['personal-bot.session']` 里记录且仍然存在的会话 id；否则最近更新的 Personal Bot 会话。
 - 如果没有 Personal Bot 会话，停留在 hero + 输入框。
 - 输入框：四行文本域，Enter 发送，Shift+Enter 换行；空内容或发送中时发送按钮禁用；发送失败显示在提示行里。
 - 首次发送：如果存在工作区，就在标题匹配 `/默认|default/i` 的工作区（没有则第一个）以 `agentPreset: "personal-bot"` 建会话，把文本发进去、打开它并打开抽屉；如果没有任何工作区，则在当前作用域以该文本作为 prompt 启动会话。界面不提供选项目——助手自己从清单里判断目标项目。
 
 ### 对话头操作项
 
-注册在 `conversation.session.header.actions`（id `personal-bot-status`，标签 **助手状态**）。**只有** Agent 预设为 `personal-bot` 的会话才渲染（先读 `agentPreset` projection，读不到再回退到会话 store）；其他会话什么都不显示。点击切换抽屉：如果右栏已展开且当前正是这个抽屉，就隐藏；否则打开抽屉标签。
+注册在 `conversation.session.header.actions`（id `personal-bot-status`，标签 **工作台**）。**只有** Agent 预设为 `personal-bot` 的会话才渲染（先读 `agentPreset` projection，读不到再回退到会话 store）；其他会话什么都不显示。点击切换抽屉：如果右栏已展开且当前正是这个抽屉，就隐藏；否则打开抽屉标签。
 
-### 助手状态抽屉
+### 工作台抽屉
 
-它是右侧栏里的一个标签页，不是独立页面：id `dsh-personal-bot-status`，kind `personal-bot-status`，标题 **助手状态**。
+它是右侧栏里的一个标签页，不是独立页面：id `dsh-personal-bot-status`，kind `personal-bot-status`，标题 **工作台**。
 
 内容分三块：
 
-1. **概览** —— 三个数字：运行中会话数、活跃事项数、等你处理数。
+1. **概览** —— 三个数字：运行中会话数、活跃事项数、待决策数。
 2. **正在运行 / Running now** —— 实时状态为 running 的会话。每行显示工作区标题、会话标题和已运行时长（取实时状态的 `startedAt`，没有则用会话的 `updatedAt`）。点击打开该会话。空状态："当前没有运行中的会话"。
-3. **等你决定 / Waiting for you** —— 实时状态带 `pendingInteraction` 的会话，加上所有活跃事项简报里 `open` 的待定问题。显示不要求绑定会话：即使事项没有带 `sessionId` 的任务，open 问题也会显示。会话行可点击打开；问题标题用**问题本身**（单行省略，悬停看全文），事项名降为小号灰字；长问题默认三行，可展开/收起。问题行有「回复」；就地提交后写回简报、以内部隐藏消息交给协调者、问题从未答列表消失。下方“历史”区默认收起，展开后列出已答/搁置/过期的问题、答案或原因、时间、所属事项；长答案同样可展开。空状态："当前没有等你拍板的事项"。
+3. **待决策 / Pending decisions** —— 实时状态带 `pendingInteraction` 的会话，加上所有活跃事项简报里 `open` 的待定问题。显示不要求绑定会话：即使事项没有带 `sessionId` 的任务，open 问题也会显示。会话行可点击打开；问题标题用**问题本身**（单行省略，悬停看全文），事项名降为小号灰字；长问题默认三行，可展开/收起。问题行有「回复」；就地提交后写回简报、以内部隐藏消息交给协调者、问题从未答列表消失。下方“历史决策”区默认收起，展开后列出已答/搁置/过期的问题、答案或原因、时间、所属事项；长答案同样可展开。空状态："当前没有待决策事项"。
 
 等待区的数据来自 `/state` 快照。Host 路由发现某个 `spaces/<id>.md` 比 `state.json` 新时，会先导入可识别的手改内容再返回；没有文件监听器，但 5 秒轮询会拉到。过滤条件是有意的：`space.status === 'active'`、`question.status === 'open'`，且问题必须出现在解析后的简报里。
 
-就地回答：`POST /answer`，请求 `{spaceId, question, questionId?, fallbackSessionId?, answer}`。它把问题改为 `answered`、保存原始答案、重写简报，然后把答复作为 `personal-bot/notification` 类型的 **内部 followup** 交给协调者；这条消息进入模型上下文，但被与跨会话回执相同的独占聊天定义隐藏，不会在对话里出现用户气泡。抽屉刷新后该项移入“历史”并给出已记录提示。没有在线 agent 接收时返回 `delivered: false`；投递失败明确返回错误，不假装成功。答复文本不会被执行成命令。
+就地回答：`POST /answer`，请求 `{spaceId, question, questionId?, fallbackSessionId?, answer}`。它把问题改为 `answered`、保存原始答案、重写简报，然后把答复作为 `personal-bot/notification` 类型的 **内部 followup** 交给协调者；这条消息进入模型上下文，但被与跨会话回执相同的独占聊天定义隐藏，不会在对话里出现用户气泡。抽屉刷新后该项移入“历史决策”并给出已记录提示。没有在线 agent 接收时返回 `delivered: false`；投递失败明确返回错误，不假装成功。答复文本不会被执行成命令。
 
 头部操作：刷新（`↻`）、设置（`⚙`）、关闭（`×`）。页面可见时每 5 秒重新拉取一次 Host 快照。抽屉唯一的写操作是回答未决问题；归档、删除、重命名仍在左侧栏手动操作。
 
@@ -131,7 +131,7 @@ Web 部分注册到这些 DSH 槽位：
 
 ### 设置（齿轮）
 
-齿轮把抽屉切换到设置视图，共三组：
+齿轮点击后打开**居中模态对话框**（遮罩、Esc/点遮罩/关闭按钮关闭；关闭后焦点回到齿轮，抽屉滚动位置不变）；窄屏下变为全屏 sheet。弹窗保留现有分组：助手与通知、接入渠道、助手工作区、数据与诊断。
 
 | 分组 | 内容 | 状态 |
 |---|---|---|
@@ -139,6 +139,9 @@ Web 部分注册到这些 DSH 槽位：
 | | 「提醒时间偏好」下拉：不提醒、每天 09:00、每天 18:00 | 存于 `localStorage['personal-bot.reminder']`；本包没有任何代码读取它 |
 | 接入渠道 / Channels | 微信、邮件、其他 IM | 全部禁用并标「尚未接入」；没有任何渠道代码 |
 | 数据与诊断 / Data and diagnostics | 数据目录路径与复制按钮 | 路径来自 `/state` 快照 |
+| 助手工作区 / Assistant workspace | 「使用专属工作区」或「指定已有项目目录」；项目目录会先检查存在且可写 | 存于 `localStorage['personal-bot.workspace-mode']` / `['personal-bot.workspace-id']`；仅影响新建会话，已有会话不移动 |
+
+专属工作区位于 dsh 数据主目录下的 `personal-bot-workspace`；插件加载或首次打开工作台时就会幂等创建并注册，不需要先新建会话。左侧标题为「助手空间 / Assistant space」。DSH 当前没有自定义工作区图标或独立分组 API，因此用名称和专属目录作区分，不参与项目语义；指定目录不存在/不可写时回退到专属工作区并在设置里报错。
 
 打开「回执在聊天中显示」等于关闭隐藏通道：勾选期间，那个独占的聊天定义不再认领 `personal-bot/notification` 消息，回执不再隐藏，而是由 DSH 自带输入定义渲染成可见的上下文条目（user 角色但 source kind 非 user），不是普通用户气泡；默认关闭时，它们不进聊天，只进模型上下文。
 
@@ -148,7 +151,7 @@ Web 部分注册到这些 DSH 槽位：
 
 - 不改会话/工作区的归档、删除、重命名；这些仍由用户手动操作。抽屉唯一的写入是回答未决问题。人设也要求助手不要代做归档/删除/重命名。
 - 不接渠道、不编辑 cron、没有完整记忆页（未使用的页面组件见[开发与测试](#开发与测试)）。
-- 启动页的标记里确实有状态栏和「查看助手状态」按钮，但样式表把两者都隐藏了（`.pb-launch-rail{display:none!important}`、`.pb-launch-top{display:none}`）。所以在启动页上，抽屉只能靠「打开已有 Personal Bot 对话时自动打开」或对话头操作项进入。
+- 启动页的标记里确实有状态栏和「查看工作台」按钮，但样式表把两者都隐藏了（`.pb-launch-rail{display:none!important}`、`.pb-launch-top{display:none}`）。所以在启动页上，抽屉只能靠「打开已有 Personal Bot 对话时自动打开」或对话头操作项进入。
 
 ## 输入框里的 `@` 项目
 
@@ -191,7 +194,7 @@ personal_bot_ask_user
 - **追问上限**：同一 open 问题最多追问 3 次，第 4 次直接拒绝；必须回答、搁置或过期。
 - **结项闸门**：事项还有 open 问题时，任务不能标 `completed`/`canceled`/`closed_verified`；工具会拒绝，直到问题 answered/shelved/expired 或明确继续等。
 - **软自检**：`personal_bot_question_audit` 扫描草稿里的问句（要不要/是否/建议你等），没有对应 open 行就告警；只提醒，不误杀普通陈述。
-- **就地回答**：`POST /answer` 走同一条写回路径：状态变 answered、保存原文、重写简报，并以内部隐藏 followup 交给协调者（不在聊天里显示）；抽屉把该项移入“历史”并显示已记录。
+- **就地回答**：`POST /answer` 走同一条写回路径：状态变 answered、保存原文、重写简报，并以内部隐藏 followup 交给协调者（不在聊天里显示）；抽屉把该项移入“历史决策”并显示已记录。
 
 `ask_user_question` 仍适合不需要长期跟踪的临时交互，但不能替代这套机制。
 
@@ -217,7 +220,7 @@ personal_bot_ask_user
 | `personal_bot_verify_record` | `spaceId*`、`verdict*`、`taskId`、`sessionId`、`evidence[]`、`outstandingIssues[]`、`deliverables[]` | 记录一次独立核对 |
 | `personal_bot_verify_amend` | `verificationId*`、`verdict`、`evidence[]`、`outstandingIssues[]`、`deliverables[]` | 修正已有记录，而不是删除重记 |
 | `personal_bot_verify_list` | `spaceId*`、`limit`（1–20，默认 8） | 最近的核对记录 |
-| `personal_bot_create_session` | `project*`、`task*`、`agentPreset`（standard/minimal/cordis/ptc）、`timeoutMinutes` | 在目标工作区新建**可见**会话，发送首条任务，返回 `sessionId` |
+| `personal_bot_create_session` | `project*`、`task*`、`agentPreset`（standard/minimal/cordis/ptc）、`timeoutMinutes` | 在目标工作区新建**可见**会话，发送首条任务，返回 `sessionId`；创建后回读 cwd，与请求路径不一致则报告实际落点且不投递任务 |
 | `personal_bot_session_send` | `sessionId*`、`text*`、`mode`（`queue`/`steer`，默认 `queue`）、`timeoutMinutes`（1–240，默认 15） | 向已有会话投递消息，并登记回执等待 |
 | `personal_bot_ask_project` | `project*`、`question*`、`excludeSessionIds[]`、`timeoutMinutes` | 把进展问题路由到该项目最相关的已有会话 |
 | `personal_bot_release_check` | `project*` | 只读的 npm/git 发布预检，返回 planToken |
@@ -459,16 +462,16 @@ npm test        # node --test "test/*.test.js"
 npm run check   # node --check index.js && node --check lib/store.js
 ```
 
-`npm test` 目前运行 7 个文件、36 个测试：
+`npm test` 目前运行 7 个文件、37 个测试：
 
 | 文件 | 覆盖内容 |
 |---|---|
-| `test/store.test.js`（21） | 事项创建/列表/读取/更新、修订冲突、字段上限、手改镜像导入、无法识别简报的备份、状态损坏恢复、账本约束与回滚、核对规则、任务挂载、`/personal-bot`、激活标记与 `package.json` 版本一致性、盘点、`session_send`、`ask_project`、`create_session`、持久提问/生命周期/结项闸门 |
+| `test/store.test.js`（21） | 事项创建/列表/读取/更新、修订冲突、字段上限、手改镜像导入、无法识别简报的备份、状态损坏恢复、账本约束与回滚、核对规则、任务挂载、`/personal-bot`、激活标记与 `package.json` 版本一致性、盘点、`session_send`、`ask_project`、`create_session`（含 cwd 回读不一致）、持久提问/生命周期/结项闸门 |
 | `test/hitl.test.js`（2） | 问句式识别、未落简报的告警、已覆盖问句与普通陈述不误报 |
 | `test/client.test.js`（1） | 用桩 React/slots/locale 启动客户端工厂：词典注册、左侧入口（`order -1`）、启动页、抽屉标签与标题、对话头按预设门控、隐藏回执定义（`exclusive`、无视图节点）、`@` 源的作用范围/候选/无匹配/选中/序列化 |
 | `test/notifications.test.js`（2） | 完成回执、失败回执、超时「仍在运行」、超时之后迟到的最终回执、隐藏 source kind |
 | `test/release.test.js`（2） | 精确确认串与校验、未登录/OTP/403/409/网络失败翻译 |
-| `test/ui-host.test.js`（6） | 快照过滤/排序与簿记字段剥离、客户端标记、origin/方法/路由拒绝、状态文件缺失、手改简报导入 + 就地回答写回/投递、版本/能力握手与非 POST answer 拒绝 |
+| `test/ui-host.test.js`（7） | 快照过滤/排序与簿记字段剥离、客户端标记、origin/方法/路由拒绝、状态文件缺失、手改简报导入 + 就地回答写回/投递、版本/能力握手与非 POST answer 拒绝、助手工作区创建与项目目录校验 |
 | `test/routing.test.js`（2） | 相关性压过运行中、可解释关键词命中、拒绝/npm 局部回答被拒、真实进度通过 |
 
 如果你的环境不允许测试运行器派生进程（受限沙箱下常见的 `spawn EPERM`），可以逐个文件在进程内运行，例如 `node test/store.test.js`。

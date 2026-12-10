@@ -16,7 +16,7 @@ export const inject = ['webServer']
 
 const PREFIX = '/plugins/dsh-personal-bot'
 const API_VERSION = 2
-const CAPABILITIES = ['state', 'answer', 'brief-sync']
+const CAPABILITIES = ['state', 'answer', 'brief-sync', 'assistant-workspace']
 
 /** Same-origin guard: absent Origin (local tools) is accepted. */
 function trusted(req) {
@@ -91,6 +91,50 @@ function linkedSessionId(space) {
     : undefined
 }
 
+let assistantWorkspacePromise
+
+/** Create/register the dedicated assistant workspace idempotently. */
+async function ensureAssistantWorkspace(ctx) {
+  const directory = path.join(path.dirname(dataRoot()), 'personal-bot-workspace')
+  await fs.mkdir(directory, { recursive: true })
+  await fs.writeFile(path.join(directory, '.personal-bot-workspace'), 'Personal Bot dedicated workspace\n', 'utf8')
+  await fs.access(directory, 2)
+  const registry = ctx?.get?.('workspaceRegistry')
+  if (!registry || typeof registry.list !== 'function' || typeof registry.create !== 'function') {
+    return { ok: true, path: directory, registered: false, workspaceId: null }
+  }
+  const wanted = path.resolve(directory)
+  let workspace = registry
+    .list()
+    .find((item) => path.resolve(String(item.path ?? '')) === wanted)
+  if (!workspace) workspace = await registry.create(directory, '助手空间')
+  else if (workspace.title !== '助手空间' && typeof workspace.setTitle === 'function') {
+    await workspace.setTitle('助手空间')
+  }
+  return {
+    ok: true,
+    path: directory,
+    registered: true,
+    workspaceId: workspace?.id ?? null,
+    title: workspace?.title ?? '助手空间',
+  }
+}
+
+function cachedAssistantWorkspace(ctx, force = false) {
+  if (!assistantWorkspacePromise || force) {
+    assistantWorkspacePromise = ensureAssistantWorkspace(ctx)
+      .then((result) => {
+        if (!result.registered) assistantWorkspacePromise = undefined
+        return result
+      })
+      .catch((error) => {
+        assistantWorkspacePromise = undefined
+        throw error
+      })
+  }
+  return assistantWorkspacePromise
+}
+
 /** True when a brief mirror was edited after the last state write. */
 async function briefsNewer(directory) {
   try {
@@ -110,6 +154,7 @@ async function briefsNewer(directory) {
 
 export function apply(ctx) {
   installNotifications(ctx)
+  void cachedAssistantWorkspace(ctx).catch(() => {})
   ctx.effect(
     () =>
       ctx.webServer.register({
@@ -126,6 +171,41 @@ export function apply(ctx) {
               route = new URL(req.url ?? '/', 'http://dsh.internal').pathname.slice(PREFIX.length)
             } catch {
               route = '/'
+            }
+            if (route === '/assistant-workspace' && req.method === 'POST') {
+              try {
+                const ensured = await cachedAssistantWorkspace(ctx, true)
+                sendJson(res, 200, ensured)
+              } catch (error) {
+                sendJson(res, 500, {
+                  ok: false,
+                  error: `无法创建或注册助手工作区：${String(error?.message ?? error)}`,
+                })
+              }
+              return
+            }
+            if (route === '/workspace-check' && req.method === 'POST') {
+              let payload
+              try {
+                payload = await readBody(req, 16 * 1024)
+              } catch (error) {
+                sendJson(res, 400, { ok: false, error: `invalid JSON body: ${String(error?.message ?? error)}` })
+                return
+              }
+              const target = typeof payload?.path === 'string' ? payload.path.trim() : ''
+              if (!target || !path.isAbsolute(target)) {
+                sendJson(res, 400, { ok: false, error: 'path must be an absolute directory path' })
+                return
+              }
+              try {
+                const stat = await fs.stat(target)
+                if (!stat.isDirectory()) throw new Error('not a directory')
+                await fs.access(target, 2)
+                sendJson(res, 200, { ok: true, path: target })
+              } catch (error) {
+                sendJson(res, 400, { ok: false, error: `目录不存在或不可写：${String(error?.message ?? error)}` })
+              }
+              return
             }
             if (route === '/version' && (req.method === 'GET' || req.method === 'HEAD')) {
               if (req.method === 'HEAD') {
@@ -286,6 +366,13 @@ export function apply(ctx) {
               return
             }
             const { directory, state: initial, missing } = await readState()
+            let assistantWorkspace = null
+            let assistantWorkspaceError = null
+            try {
+              assistantWorkspace = await cachedAssistantWorkspace(ctx)
+            } catch (error) {
+              assistantWorkspaceError = String(error?.message ?? error)
+            }
             let state = initial
             if (!missing && (await briefsNewer(directory))) {
               const store = new MemoryStore(directory)
@@ -303,6 +390,8 @@ export function apply(ctx) {
               dataDir: directory,
               missing,
               recovered: state.recovered ?? null,
+              assistantWorkspace,
+              assistantWorkspaceError,
               spaces,
               ledger,
             }

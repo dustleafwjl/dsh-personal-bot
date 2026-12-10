@@ -1,5 +1,15 @@
 # Changelog
 
+## 未发布
+
+### 修复与界面
+
+- 助手空间改为插件加载/首次打开工作台时自动创建并注册，老用户无需新建会话即可在左侧看到「助手空间」。
+- `personal_bot_create_session` 修正 Host workspace id 取值（`.id`），创建前校验目标目录存在且可写，创建后回读 cwd；不一致时明确报告实际落点而不是按请求值回显。
+- 界面用词统一：助手状态 → 工作台 / Workbench；等你决定 → 待决策；历史 → 历史决策。
+- 设置改为居中模态弹窗（遮罩、Esc/点遮罩/关闭、焦点回到齿轮、抽屉滚动不丢）；窄屏全屏 sheet。
+- 待决问题标题用问题原文、长内容可展开、历史决策区、回答以内部消息回传而不产生用户气泡。
+
 ## 0.1.0 — 2026-12-09
 
 Initial public release of the Personal Bot Super Agent plugin.
@@ -7,7 +17,7 @@ Initial public release of the Personal Bot Super Agent plugin.
 ### 新增
 
 - Personal Bot Agent 预设与协调者 persona：跨项目盘点、路由、续接、核对与汇报。
-- 右侧「助手状态」抽屉：运行中会话、等你决定、历史、设置与版本握手。
+- 右侧「工作台」抽屉：运行中会话、待决策、历史决策、设置与版本握手。
 - 抽屉内联回答：待决问题写回事项简报；答复以内部 followup 进入协调者上下文，不在聊天流显示。
 - 待决问题状态机：open / answered / shelved / expired，追问上限、最近提问时间、结项闸门与软自检。
 - 输入框 `@` 项目源：从真实工作区选择项目，生成原子 token，支持多个项目与无匹配提示。
