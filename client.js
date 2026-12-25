@@ -7,7 +7,13 @@ window.__ModuleLoader__.load({
     const PANEL_ID = 'personal-bot'
     const ROUTE = '/plugins/dsh-personal-bot/state'
 const HOST_INFO_ROUTE = '/plugins/dsh-personal-bot/version'
-const EXPECTED_HOST_API = 2
+const MIN_HOST_API = 3
+const REQUIRED_HOST_CAPABILITIES = ['state', 'answer', 'accept-task', 'decisions', 'assistant-workspace']
+const HOST_RETRY_DELAYS = [2000, 5000, 15000]
+const REQUEST_TIMEOUT_MS = 15000
+const HOST_TIMEOUT_MS = 8000
+const REQUEST_TIMEOUT_CODE = 'REQUEST_TIMEOUT'
+const DRAWER_PAGE_SIZE = 8
 const ENTRY_NAME_ZH = '个人助手'
 const ENTRY_NAME_EN = 'Personal Bot'
 const PANEL_NAME_ZH = '工作台'
@@ -21,10 +27,38 @@ const PANEL_NAME_EN = 'Workbench'
       settings: 'tabSettings',
     }
     const INTERNAL_NOTIFICATION_KIND = 'personal-bot/notification'
+    const STATE_PACK_KIND = 'personal-bot/state-pack'
     const STATUS_DRAWER_KIND = 'personal-bot-status'
     const STATUS_DRAWER_ID = 'dsh-personal-bot-status'
     const RECEIPT_PREF_KEY = 'personal-bot.show-receipts'
     const REMINDER_PREF_KEY = 'personal-bot.reminder'
+    /**
+     * Workbench drawer sizing: proportional to the frame, bounded on both
+     * ends. Below the breakpoint the drawer keeps its existing fullscreen
+     * presentation, so no pixel width applies there.
+     */
+    const STATUS_DRAWER_WIDTH_MIN = 360
+    const STATUS_DRAWER_WIDTH_RATIO = 0.32
+    const STATUS_DRAWER_WIDTH_MAX = 560
+    const STATUS_DRAWER_FULLSCREEN_BREAKPOINT = 900
+
+    /**
+     * Resolve the Workbench drawer width for one frame width.
+     * @param viewportWidth - frame width in px.
+     * @returns `clamp(360, 32vw, 560)` rounded to whole pixels, or null for
+     *   the narrow/fullscreen branch where DSH owns the presentation.
+     */
+    function resolveStatusDrawerWidth(viewportWidth) {
+      const viewport = Number(viewportWidth)
+      if (!Number.isFinite(viewport) || viewport <= 0) return null
+      if (viewport < STATUS_DRAWER_FULLSCREEN_BREAKPOINT) return null
+      return Math.round(
+        Math.min(
+          STATUS_DRAWER_WIDTH_MAX,
+          Math.max(STATUS_DRAWER_WIDTH_MIN, viewport * STATUS_DRAWER_WIDTH_RATIO),
+        ),
+      )
+    }
 
     let receiptsVisible = false
     try {
@@ -86,6 +120,29 @@ const PANEL_NAME_EN = 'Workbench'
       },
     }
 
+    /**
+     * The State Pack is model-facing context, never chat content. Claim it and
+     * render no node, exactly like the internal receipt.
+     */
+    const STATE_PACK_DEFINITION = {
+      kind: 'personal-bot-state-pack',
+      target: 'chat',
+      match(event) {
+        if (event?.type !== 'user/message') return null
+        if (event.data?.source?.kind !== STATE_PACK_KIND) return null
+        return { id: String(event.data.id), role: 'start', exclusive: true }
+      },
+      start(_context, match) {
+        return { id: String(match.event.data.id) }
+      },
+      update(context) {
+        return context.state
+      },
+      buildViewNode() {
+        return null
+      },
+    }
+
     /* ---------------------------------------------------------------- */
     /* Locale                                                            */
     /* ---------------------------------------------------------------- */
@@ -129,14 +186,43 @@ const PANEL_NAME_EN = 'Workbench'
       nothingWaiting: '当前没有待决策事项',
       handling: '待处理',
       noHandling: '当前没有待处理事项',
+      decisions: '决定',
+      noDecisions: '还没有写入台账的决定',
+      decisionsCapped: '仅显示最近 100 条决定',
+      candidateElsewhere: '另有 {count} 条候选决定在“决定”区等待确认。',
+      migrationRequired: '记忆状态尚未迁移到 v2：请运行 node scripts/migrate-context.mjs --apply 后重启 DSH。',
+      decisionCandidate: '待确认',
+      decisionActive: '现行',
+      confirmDecision: '确认',
+      ignoreDecision: '忽略',
+      supersedeDecision: '取代',
+      supersedePlaceholder: '写新的完整决定，旧条目会保留并标记为已被取代',
+      decisionSource: '来源',
+      scopeAll: '全局',
+      decisionSaved: '决定已写入台账',
+      decisionConfirmed: '候选已确认',
+      decisionIgnored: '候选已忽略',
+      decisionSuperseded: '决定已取代',
+      contextLine: '上下文 {percent} · 状态包 {pack} · 压缩 {count} 次',
+      contextUnavailable: '上下文计量暂不可用',
+      contextNoSample: '尚无采样',
+      contextStale: '超过 10 分钟没有新采样，发一条消息后会重新测量',
+      contextPendingInjection: '台账有更新，下一轮会重新注入',
+      contextDegraded: '计量已降级，使用字符估算',
       draftToComposer: '点击把这条原话填进输入框',
       draftInserted: '已填入当前输入框，可编辑后再发送',
       draftUnavailable: '当前会话不可写入输入框',
+      openSessionFirst: '请先打开一个会话',
+      openSessionFirstHint: '请先打开一个会话；未答复列表、待办“开始”和填入输入框暂不可用。',
+      draftNoInput: '当前会话的输入框不可写；请手动复制这段内容。',
+      draftFailed: '填入输入框失败；请手动复制这段内容。',
       ignore: '忽略',
       typeDecision: '决策',
       typeUnanswered: '未答复',
       typeAccept: '验收',
       acceptPass: '验收通过',
+      confirmAccept: '确认验收',
+      confirmIgnore: '确认忽略',
       requestRework: '请求修改',
       reworkPlaceholder: '写清哪里不对、要改成什么；理由会写回任务',
       submitRework: '提交修改请求',
@@ -167,6 +253,8 @@ const PANEL_NAME_EN = 'Workbench'
       reminderOff: '不提醒',
       reminderMorning: '每天 09:00',
       reminderEvening: '每天 18:00',
+      reminderNotImplemented: '仅保存偏好；本版本不会自动发提醒。',
+      channelsNotImplemented: '渠道接入尚未实现，以下仅为占位。',
       settingsChannels: '接入渠道',
       wechat: '微信',
       email: '邮件',
@@ -181,14 +269,52 @@ const PANEL_NAME_EN = 'Workbench'
       hostChecking: '正在检查后台版本…',
       hostOutdated: '界面与后台版本不一致，请重启应用后再试。',
       hostCapabilities: '内联回复、发布执行、新建会话、按项目问话需要重启后恢复。',
+      hostUnreachable: '连不上后台，正在按退避重试…',
+      hostWriteBlocked: '后台未就绪，写操作已暂停。',
+      requestTimeout: '请求超时，请重试。',
+      errorRequest: '操作没有完成，请重试。',
+      errorServer: '后台暂时出错，请稍后重试。',
+      errorBackupFailed: '写盘前自动备份失败，已中止写入；请检查数据目录权限。',
+      errorStale: '这条记录已经变化，请刷新后重试。',
+      errorInvalid: '输入不合法，请检查后重试。',
+      errorLedgerLimit: '决定数量已达上限，请先关闭部分决定。',
+      errorStoreBusy: '记忆库正忙，请稍后重试。',
+      errorWorkspace: '无法保存工作区设置，请检查目录后重试。',
+      sourceMessage: '消息',
+      sourceEvidence: '证据',
+      originUser: '用户',
+      originAssistant: '助手',
+      originAuto: '自动',
+      originMigration: '迁移',
+      originUserEdit: '用户编辑',
+      originUnknown: '未知来源',
+      supersedeReason: '用户在工作台取代',
+      workspaceNoProject: '未选择项目',
+      drawerLoading: '正在读取工作台…',
+      drawerLoadFailed: '工作台数据加载失败',
+      drawerStale: '数据可能已过期（上次更新 {time}）',
+      emptyNextHint: '下一步：在对话里告诉助手你要做什么。',
+      taskNoSession: '这个任务还没有关联会话，暂时无法打开。',
+      stateMissing: '状态文件不见了，已停止读取，未当作空状态。',
+      stateCorrupt: '状态文件损坏，原文件已保留，未当作空状态。',
+      stateBackup: '可从备份恢复：{path}',
+      stateNoBackup: '未找到可用备份，请先保留数据目录并排查。',
+      stateLog: '日志：{path}',
+      stateCorruptCopy: '原文件副本：{path}',
+      freshInstallHint: '这是全新安装，暂无记忆数据；在对话里告诉助手你要做什么即可开始。',
+      copyFailed: '无法复制路径，请手动选择数据目录。',
+      openSessionFailed: '无法打开这个会话，请从左侧会话列表重试。',
+      closeDrawerFailed: '无法关闭工作台，请重试。',
       expand: '展开',
       collapse: '收起',
-      answerSaved: '已记录回答；这条已移入历史决策。',
+      answerSaved: '已记录回答，助手会继续处理。',
       statusOpen: '未决',
       settingsData: '数据与诊断',
       settingsWorkspace: '助手工作区',
       workspaceDedicated: '使用专属工作区（默认）',
       workspaceProject: '指定已有项目目录',
+      workspacePickProject: '请选择项目…',
+      workspacePickHint: '先选择下方项目；选中后才会保存。',
       workspaceOnlyNew: '仅影响新建的 Personal Bot 会话；已有会话不移动。',
       workspaceSaved: '助手工作区设置已保存。',
       workspaceError: '无法使用该目录，已回退到专属工作区：',
@@ -257,11 +383,12 @@ const PANEL_NAME_EN = 'Workbench'
       progress: '最新进展',
       suggestions: '推进建议',
       conventions: '约定',
-      decisions: '已定事项',
+      briefDecisions: '已定事项',
       nextSteps: '下一步',
       questions: '待定问题',
       log: '进展',
       tasks: '任务',
+      verifications: '核对',
       description: '描述',
       report: '回传',
       evidence: '证据',
@@ -339,14 +466,43 @@ const PANEL_NAME_EN = 'Workbench'
       nothingWaiting: 'No pending decisions',
       handling: 'Handling',
       noHandling: 'Nothing needs handling',
+      decisions: 'Decisions',
+      noDecisions: 'No decisions in the ledger yet',
+      decisionsCapped: 'Showing the newest 100 decisions',
+      candidateElsewhere: '{count} candidate decisions await confirmation under Decisions.',
+      migrationRequired: 'Memory state is not migrated to v2: run node scripts/migrate-context.mjs --apply and restart DSH.',
+      decisionCandidate: 'To confirm',
+      decisionActive: 'Active',
+      confirmDecision: 'Confirm',
+      ignoreDecision: 'Ignore',
+      supersedeDecision: 'Supersede',
+      supersedePlaceholder: 'Write the new complete decision; the old one stays and is marked superseded',
+      decisionSource: 'Source',
+      scopeAll: 'All',
+      decisionSaved: 'Decision written to the ledger',
+      decisionConfirmed: 'Candidate confirmed',
+      decisionIgnored: 'Candidate ignored',
+      decisionSuperseded: 'Decision superseded',
+      contextLine: 'Context {percent} · pack {pack} · {count} compactions',
+      contextUnavailable: 'Context meter unavailable',
+      contextNoSample: 'No sample yet',
+      contextStale: 'No new sample for 10+ minutes; send a message to re-measure',
+      contextPendingInjection: 'Ledger changed; the next turn will re-inject',
+      contextDegraded: 'Meter degraded; using a character estimate',
       draftToComposer: 'Click to put this quote into the composer',
       draftInserted: 'Poured into the composer — edit before sending',
       draftUnavailable: 'This conversation cannot take a draft right now',
+      openSessionFirst: 'Open a session first',
+      openSessionFirstHint: 'Open a session first; unanswered questions, starting todos, and draft insertion are unavailable until then.',
+      draftNoInput: 'The composer in this session cannot take a draft; copy the text manually.',
+      draftFailed: 'Could not insert the text into the composer; copy it manually.',
       ignore: 'Ignore',
       typeDecision: 'Decision',
       typeUnanswered: 'Unanswered',
       typeAccept: 'Review',
       acceptPass: 'Accept',
+      confirmAccept: 'Confirm accept',
+      confirmIgnore: 'Confirm ignore',
       requestRework: 'Request changes',
       reworkPlaceholder: 'Say what is wrong and what to change; the reason is written back to the task',
       submitRework: 'Send change request',
@@ -377,6 +533,8 @@ const PANEL_NAME_EN = 'Workbench'
       reminderOff: 'Off',
       reminderMorning: 'Daily 09:00',
       reminderEvening: 'Daily 18:00',
+      reminderNotImplemented: 'Saved as a preference; this version does not schedule reminders.',
+      channelsNotImplemented: 'Channel connections are not implemented yet; these are placeholders.',
       settingsChannels: 'Channels',
       wechat: 'WeChat',
       email: 'Email',
@@ -391,14 +549,52 @@ const PANEL_NAME_EN = 'Workbench'
       hostChecking: 'Checking the background version…',
       hostOutdated: 'The interface and background version do not match. Restart the app and try again.',
       hostCapabilities: 'Inline replies, release execution, new visible sessions and project questions return after restart.',
+      hostUnreachable: 'Cannot reach the backend; retrying with backoff…',
+      hostWriteBlocked: 'The backend is not ready; write actions are paused.',
+      requestTimeout: 'Request timed out; try again.',
+      errorRequest: 'The action did not complete; try again.',
+      errorServer: 'The backend had an error; try again shortly.',
+      errorBackupFailed: 'The pre-write backup failed and the write was aborted; check the data directory permissions.',
+      errorStale: 'This item changed; refresh and try again.',
+      errorInvalid: 'The input is invalid; check it and try again.',
+      errorLedgerLimit: 'The decision limit was reached; retire some decisions first.',
+      errorStoreBusy: 'Memory is busy; try again shortly.',
+      errorWorkspace: 'Could not save the workspace setting; check the directory and try again.',
+      sourceMessage: 'Message',
+      sourceEvidence: 'Evidence',
+      originUser: 'User',
+      originAssistant: 'Assistant',
+      originAuto: 'Automatic',
+      originMigration: 'Migration',
+      originUserEdit: 'User edit',
+      originUnknown: 'Unknown origin',
+      supersedeReason: 'Superseded by the user in Workbench',
+      workspaceNoProject: 'No project selected',
+      drawerLoading: 'Reading the Workbench…',
+      drawerLoadFailed: 'Could not load Workbench data',
+      drawerStale: 'Data may be stale (last updated {time})',
+      emptyNextHint: 'Next: tell the assistant what you need in the conversation.',
+      taskNoSession: 'This task has no session yet, so it cannot be opened.',
+      stateMissing: 'The state file is missing. Reads are stopped and it was not treated as empty.',
+      stateCorrupt: 'The state file is corrupt. The original was preserved and it was not treated as empty.',
+      stateBackup: 'Restore from backup: {path}',
+      stateNoBackup: 'No usable backup found; preserve the data directory and investigate.',
+      stateLog: 'Log: {path}',
+      stateCorruptCopy: 'Preserved copy: {path}',
+      freshInstallHint: 'Fresh install: no memory yet. Tell the assistant what you need in the conversation to begin.',
+      copyFailed: 'Could not copy the path; select the data directory manually.',
+      openSessionFailed: 'Could not open this session; retry from the session list.',
+      closeDrawerFailed: 'Could not close Workbench; try again.',
       expand: 'Expand',
       collapse: 'Collapse',
-      answerSaved: 'Answer saved; this item moved to decision history.',
+      answerSaved: 'Answer saved; the assistant will continue from it.',
       statusOpen: 'open',
       settingsData: 'Data and diagnostics',
       settingsWorkspace: 'Assistant workspace',
       workspaceDedicated: 'Use the dedicated workspace (default)',
       workspaceProject: 'Use an existing project directory',
+      workspacePickProject: 'Choose a project…',
+      workspacePickHint: 'Pick a project below; the choice is saved after selection.',
       workspaceOnlyNew: 'Affects only new Personal Bot sessions; existing sessions are not moved.',
       workspaceSaved: 'Assistant workspace setting saved.',
       workspaceError: 'That directory is unusable; fell back to the dedicated workspace: ',
@@ -467,11 +663,12 @@ const PANEL_NAME_EN = 'Workbench'
       progress: 'Latest progress',
       suggestions: 'Suggested next steps',
       conventions: 'Conventions',
-      decisions: 'Decisions',
+      briefDecisions: 'Decided items',
       nextSteps: 'Next steps',
       questions: 'Open questions',
       log: 'Progress log',
       tasks: 'Tasks',
+      verifications: 'Verifications',
       description: 'Description',
       report: 'Report',
       evidence: 'Evidence',
@@ -684,7 +881,7 @@ const PANEL_NAME_EN = 'Workbench'
 .pb-welcome-lead{margin:0 0 10px;font-size:12.5px;line-height:1.5;color:var(--dsw-alias-label-secondary)}
 .pb-welcome-examples{display:flex;flex-wrap:wrap;justify-content:center;gap:8px}
 .pb-drawer{height:100%;min-height:0;overflow-y:auto;box-sizing:border-box;padding:14px 16px;background:transparent;color:var(--dsw-alias-label-primary);font-size:12.5px}
-.pb-drawer-head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding-bottom:10px;border-bottom:1px solid var(--dsw-alias-border-l1)}
+.pb-drawer-head{position:sticky;top:0;z-index:3;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 0 10px;border-bottom:1px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-base)}
 .pb-drawer-head h2{margin:0;font-size:12px;font-weight:600}
 .pb-drawer-actions{display:flex;align-items:center;gap:2px}
 .pb-drawer-action{appearance:none;border:0;background:transparent;color:var(--dsw-alias-label-secondary);font-size:14px;line-height:1;cursor:pointer;padding:4px 5px;border-radius:6px}
@@ -716,8 +913,14 @@ button.pb-drawer-row:hover .pb-drawer-row-main strong{color:var(--dsw-alias-bran
 .pb-modal-body{padding-top:4px}
 .pb-modal-body .pb-drawer-section:first-child{margin-top:8px}
 @media (max-width:700px){.pb-modal-backdrop{align-items:stretch;padding:0}.pb-modal{width:100%;max-height:none;height:100%;border-radius:0;padding:18px}}
-.pb-drawer-banner{margin:8px 0 0;padding:8px 9px;border:1px solid var(--dsw-alias-border-l1);border-left:3px solid var(--dsw-alias-brand-primary);border-radius:5px;color:var(--dsw-alias-label-secondary);font-size:12px;line-height:1.5}
-.pb-drawer-error{margin:6px 0 0;color:var(--dsw-alias-label-secondary);font-size:12px;line-height:1.5}
+.pb-drawer-banner{margin:8px 0 0;padding:8px 9px;border:1px solid var(--dsw-alias-border-l1);border-left:3px solid var(--dsw-alias-brand-primary);border-radius:5px;color:var(--dsw-alias-label-secondary);font-size:12px;line-height:1.5;display:flex;align-items:center;justify-content:space-between;gap:10px}
+.pb-drawer-banner.is-warn{border-color:var(--dsw-alias-state-warn-primary)}
+.pb-drawer-banner.is-error{border-color:var(--dsw-alias-state-error-primary)}
+.pb-drawer-banner>span{min-width:0;word-break:break-word}
+.pb-drawer-state{margin-top:16px;padding:32px 12px;border:1px dashed var(--dsw-alias-border-l1);border-radius:10px;text-align:center;color:var(--dsw-alias-label-secondary);font-size:12.5px;line-height:1.6}
+.pb-drawer-state p{margin:0 0 10px}
+.pb-drawer-state p:last-child{margin-bottom:0}
+.pb-drawer-error{margin:6px 0 0;color:var(--dsw-alias-state-error-primary);font-size:12px;line-height:1.5}
 .pb-drawer-wait{border-bottom:1px solid var(--dsw-alias-border-l1)}
 .pb-drawer-wait:last-child{border-bottom:0}
 .pb-drawer-pair{padding:6px 0;border-bottom:1px solid var(--dsw-alias-border-l1)}
@@ -751,21 +954,24 @@ button.pb-drawer-row:hover .pb-drawer-row-main strong{color:var(--dsw-alias-bran
 @media (max-width:700px){.pb-launch-title{font-size:18px}.pb-launch-head{margin-bottom:18px}.pb-launch-examples{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));width:min(420px,100%)}.pb-launch-example{white-space:normal;text-align:center;min-width:0;width:100%;overflow-wrap:anywhere}}
 /* Workbench v2 — 4px grid, three type levels, one shape per entry class. */
 .pb-drawer{--pb-wb-pad:12px;--pb-wb-in:8px;--pb-wb-item:10px;--pb-wb-section:20px;padding:16px var(--pb-wb-pad)}
+.pb-drawer-context{margin-top:16px;padding-top:10px;border-top:1px solid var(--dsw-alias-border-l1);font-size:11px;line-height:1.5;color:var(--dsw-alias-label-secondary)}
 .pb-drawer-section{margin-top:var(--pb-wb-section)}
 .pb-drawer-section h3{display:flex;align-items:center;gap:6px;margin:0 0 8px;padding:0;border:0;font-size:12px;font-weight:600;line-height:1.3;color:var(--dsw-alias-label-primary)}
-.pb-wb-count{display:inline-flex;align-items:center;justify-content:center;min-width:16px;height:16px;padding:0 5px;border-radius:999px;background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-secondary);font-size:11px;font-weight:500;line-height:1}
+.pb-wb-count{display:inline-flex;align-items:center;justify-content:center;min-width:16px;height:16px;padding:0 5px;border-radius:999px;background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-secondary);font-size:12px;font-weight:500;line-height:1}
 .pb-wb-item{display:flex;align-items:flex-start;gap:var(--pb-wb-in);width:100%;box-sizing:border-box;padding:var(--pb-wb-in);margin:0;border:0;border-radius:6px;background:transparent;color:inherit;font:inherit;text-align:left;min-width:0}
 .pb-wb-item + .pb-wb-item{margin-top:var(--pb-wb-item)}
 button.pb-wb-item{cursor:pointer}
+button.pb-wb-item:disabled{opacity:.55;cursor:default}
+button.pb-wb-item:disabled:hover{background:transparent}
 .pb-wb-item:hover{background:var(--dsw-alias-bg-layer-2)}
 .pb-wb-dot{width:8px;height:8px;flex:0 0 auto;margin-top:5px;border-radius:50%;background:#3fb950}
 .pb-wb-dot.is-waiting{background:#d29922}
 .pb-wb-main{display:flex;flex-direction:column;gap:2px;flex:1 1 auto;min-width:0}
 .pb-wb-title{font-size:12.5px;font-weight:500;line-height:1.35;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.pb-wb-sub{font-size:11px;line-height:1.4;color:var(--dsw-alias-label-secondary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.pb-wb-meta{flex:0 0 auto;font-size:11px;line-height:1.4;color:var(--dsw-alias-label-secondary);white-space:nowrap;padding-top:2px}
+.pb-wb-sub{font-size:11.5px;line-height:1.4;color:var(--dsw-alias-label-secondary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pb-wb-meta{flex:0 0 auto;font-size:11.5px;line-height:1.4;color:var(--dsw-alias-label-secondary);white-space:nowrap;padding-top:2px}
 .pb-wb-meta.is-overdue{color:#d29922}
-.pb-wb-num{flex:0 0 auto;font-size:11px;line-height:1.5;color:var(--dsw-alias-label-tertiary)}
+.pb-wb-num{flex:0 0 auto;font-size:11.5px;line-height:1.5;color:var(--dsw-alias-label-tertiary)}
 .pb-drawer-empty{margin:0;padding:4px 0;color:var(--dsw-alias-label-tertiary);font-size:11px;line-height:1.5;text-align:center}
 .pb-wb-clamp{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;word-break:break-word;font-size:12.5px;line-height:1.45}
 .pb-wb-clamp.is-expanded{display:block;-webkit-line-clamp:unset;white-space:pre-wrap}
@@ -782,7 +988,7 @@ button.pb-wb-item{cursor:pointer}
 .pb-wb-todo-text{flex:1 1 auto;min-width:0;font-size:12.5px;line-height:1.4;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .pb-wb-start{flex:0 0 auto;border:0;background:none;padding:0;font:inherit;font-size:11px;line-height:1.4;color:var(--dsw-alias-brand-primary);cursor:pointer}
 .pb-wb-start:disabled{color:var(--dsw-alias-label-tertiary);cursor:default}
-.pb-wb-tag{display:inline-flex;align-items:center;height:16px;padding:0 5px;border-radius:4px;font-size:10.5px;line-height:1;flex:0 0 auto;margin-top:2px;background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-secondary)}
+.pb-wb-tag{display:inline-flex;align-items:center;height:16px;padding:0 5px;border-radius:4px;font-size:11px;line-height:1;flex:0 0 auto;margin-top:2px;background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-secondary)}
 .pb-wb-tag.is-decision{color:#d29922}
 .pb-wb-tag.is-unanswered{color:var(--dsw-alias-brand-primary)}
 .pb-wb-tag.is-accept{color:#3fb950}
@@ -795,6 +1001,7 @@ button.pb-wb-item{cursor:pointer}
 .pb-wb-text:disabled{color:var(--dsw-alias-label-tertiary);cursor:default}
 .pb-wb-accept{flex-wrap:wrap;align-items:flex-start}
 .pb-wb-accept .pb-wb-main{flex:1 1 150px}
+.pb-wb-decision-full{margin:0 0 6px;white-space:pre-wrap;word-break:break-word;color:var(--dsw-alias-label-primary);font-size:12px;line-height:1.55}
 .pb-wb-accept-detail{display:flex;flex-direction:column;gap:2px;margin-top:4px;font-size:11px;line-height:1.5;color:var(--dsw-alias-label-secondary);word-break:break-word}
 .pb-wb-accept-detail p{margin:0}
 .pb-wb-accept-detail b{color:var(--dsw-alias-label-primary);font-weight:600}
@@ -808,7 +1015,7 @@ button.pb-wb-item{cursor:pointer}
 .pb-wb-row{align-items:flex-start}
 .pb-wb-body{display:flex;flex-direction:column;gap:6px;flex:1 1 auto;min-width:0}
 .pb-wb-content{appearance:none;border:0;background:none;padding:0;margin:0;font:inherit;color:inherit;text-align:left;display:flex;flex-direction:column;gap:2px;min-width:0;width:100%;cursor:pointer}
-.pb-wb-desc{font-size:11px;line-height:1.5;color:var(--dsw-alias-label-secondary);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;word-break:break-word;overflow-wrap:anywhere;white-space:normal}
+.pb-wb-desc{font-size:11.5px;line-height:1.5;color:var(--dsw-alias-label-secondary);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;word-break:break-word;overflow-wrap:anywhere;white-space:normal}
 .pb-wb-desc.is-expanded{display:block;-webkit-line-clamp:unset}
 .pb-wb-actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px;justify-content:flex-end;width:100%;min-width:0}
 .pb-wb-actions .pb-wb-meta{margin-right:auto;padding-top:0}
@@ -832,9 +1039,194 @@ button.pb-wb-item{cursor:pointer}
       return date.toLocaleString(undefined, { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })
     }
 
+    /** Case/whitespace-insensitive text key for cross-source de-duplication. */
+    function normalizeQuestionText(value) {
+      return String(value ?? '')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .toLowerCase()
+    }
+
+    function shortRef(value) {
+      const text = String(value ?? '')
+      return text.length > 18 ? `${text.slice(0, 18)}…` : text
+    }
+
+    /** null means "no usable sample"; 0 is a real measurement and must show 0%. */
+    function readContextPercent(value) {
+      if (value === null || value === undefined || value === '') return null
+      const number = Number(value)
+      return Number.isFinite(number) ? number : null
+    }
+
+    function contextPercentLabel(value) {
+      const number = readContextPercent(value)
+      return number === null ? '—' : `${number.toFixed(0)}%`
+    }
+
     function fmtClock(ms) {
       if (!ms) return ''
       return new Date(ms).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+    }
+
+    /**
+     * One drawer-level data state: loading, error, stale (old data kept after
+     * a failed poll), or ready. Sections render only for stale/ready, so an
+     * empty list is never mistaken for a failed or in-flight fetch.
+     */
+    function deriveDataState(snap) {
+      if (!snap?.data) {
+        if (snap?.loading) return 'loading'
+        if (snap?.error) return 'error'
+        return 'loading'
+      }
+      return snap.error ? 'stale' : 'ready'
+    }
+
+    /**
+     * Compatibility rule: a host is usable when its API version is at least
+     * the minimum the client was built against and it advertises every
+     * capability the drawer's write actions call. Newer API versions are
+     * accepted; missing capabilities are treated as outdated.
+     */
+    function resolveHostStatus(info, options = {}) {
+      const minApi = Number.isFinite(Number(options.minApiVersion))
+        ? Number(options.minApiVersion)
+        : MIN_HOST_API
+      const required = Array.isArray(options.requiredCapabilities)
+        ? options.requiredCapabilities
+        : REQUIRED_HOST_CAPABILITIES
+      if (info?.ok !== true) return 'outdated'
+      const apiVersion = Number(info.apiVersion)
+      if (!Number.isFinite(apiVersion) || apiVersion < minApi) return 'outdated'
+      if (!Array.isArray(info.capabilities)) return 'outdated'
+      if (!required.every((capability) => info.capabilities.includes(capability))) return 'outdated'
+      return 'ready'
+    }
+
+    /** 404/405 means the running host predates the route; everything else is transport. */
+    function classifyHostFailure(status) {
+      return status === 404 || status === 405 ? 'outdated' : 'unreachable'
+    }
+
+    /** A write route missing on the running host is a version problem, not a validation error. */
+    function isWriteRouteMissing(response, result) {
+      if (response?.status === 405) return true
+      if (/GET only/i.test(result?.error ?? '')) return true
+      return response?.status === 404 && /unknown route/i.test(result?.error ?? '')
+    }
+
+    /** 2s, 5s, 15s, then keep probing every 15s until the host answers. */
+    function nextHostRetryDelay(attempt) {
+      const index = Math.min(
+        Math.max(0, Number(attempt) || 0),
+        HOST_RETRY_DELAYS.length - 1,
+      )
+      return HOST_RETRY_DELAYS[index]
+    }
+
+    function requestErrorMessage(error, t) {
+      if (error?.code === REQUEST_TIMEOUT_CODE) return t('requestTimeout')
+      return String(error?.message ?? error)
+    }
+
+    const ORIGIN_KEY = {
+      user: 'originUser',
+      assistant: 'originAssistant',
+      auto: 'originAuto',
+      migration: 'originMigration',
+      'user-edit': 'originUserEdit',
+    }
+
+    function originLabel(origin, t) {
+      return origin ? t(ORIGIN_KEY[origin] ?? 'originUnknown') : ''
+    }
+
+    /** Short, user-facing error text; never echoes DECISION_* codes or "GET only". */
+    function humanizeError(error, t) {
+      const code = String(error?.code ?? '')
+      const status = Number(error?.status)
+      if (code === REQUEST_TIMEOUT_CODE) return t('requestTimeout')
+      if (code === 'STATE_MISSING') return t('stateMissing')
+      if (code === 'STATE_CORRUPT') return t('stateCorrupt')
+      if (code === 'STORE_BACKUP_FAILED') return t('errorBackupFailed')
+      if (code === 'MIGRATION_REQUIRED') return t('migrationRequired')
+      if (code === 'HOST_OUTDATED') return t('hostOutdated')
+      if (
+        code === 'DECISION_NOT_FOUND' ||
+        code === 'DECISION_NOT_CANDIDATE' ||
+        code === 'DECISION_NOT_ACTIVE' ||
+        code === 'CONFLICT'
+      ) {
+        return t('errorStale')
+      }
+      if (
+        code === 'DECISION_TEXT_INVALID' ||
+        code === 'DECISION_SCOPE_INVALID' ||
+        code === 'DECISION_SOURCE_REQUIRED' ||
+        code === 'VALIDATION_FAILED' ||
+        code === 'ACCEPT_INVALID' ||
+        code === 'ANSWER_INVALID'
+      ) {
+        return t('errorInvalid')
+      }
+      if (code === 'WORKSPACE_INVALID') return t('errorWorkspace')
+      if (code === 'LEDGER_LIMIT') return t('errorLedgerLimit')
+      if (code === 'STORE_BUSY') return t('errorStoreBusy')
+      if (/GET only/i.test(String(error?.message ?? ''))) return t('hostOutdated')
+      if (status === 404 || status === 405) return t('hostOutdated')
+      if (status >= 500) return t('errorServer')
+      return t('errorRequest')
+    }
+
+    function responseError(response, result, fallback) {
+      const error = new Error(result?.error || fallback || `HTTP ${response?.status ?? '?'}`)
+      error.code = result?.code ?? null
+      error.status = response?.status ?? null
+      return error
+    }
+
+    /**
+     * Fetch with a hard timeout. The race guarantees rejection even if the
+     * underlying fetch ignores AbortController; aborting still cancels the
+     * network request where the browser supports it.
+     */
+    async function fetchWithTimeout(url, options = {}, timeoutMs = REQUEST_TIMEOUT_MS) {
+      const controller = new AbortController()
+      let timer
+      const timeout = new Promise((_, reject) => {
+        timer = setTimeout(() => {
+          controller.abort()
+          const error = new Error(REQUEST_TIMEOUT_CODE)
+          error.code = REQUEST_TIMEOUT_CODE
+          reject(error)
+        }, timeoutMs)
+      })
+      try {
+        return await Promise.race([
+          fetch(url, { ...options, signal: controller.signal }),
+          timeout,
+        ])
+      } catch (error) {
+        if (controller.signal.aborted) {
+          const timedOut = new Error(REQUEST_TIMEOUT_CODE)
+          timedOut.code = REQUEST_TIMEOUT_CODE
+          throw timedOut
+        }
+        throw error
+      } finally {
+        clearTimeout(timer)
+      }
+    }
+
+    /** Run one write with a busy flag that is cleared even on timeout/rejection. */
+    async function runWithBusy(setBusy, task, isActive) {
+      setBusy(true)
+      try {
+        return await task()
+      } finally {
+        if (typeof isActive !== 'function' || isActive()) setBusy(false)
+      }
     }
 
     function recordAction(action, ok, detail) {
@@ -927,18 +1319,45 @@ button.pb-wb-item{cursor:pointer}
     /* ---------------------------------------------------------------- */
 
     function useSnapshot() {
-      const [snap, setSnap] = React.useState({ data: null, error: null, loading: true, at: 0 })
+      const [snap, setSnap] = React.useState({
+        data: null,
+        error: null,
+        errorCode: null,
+        errorDetail: null,
+        loading: true,
+        at: 0,
+      })
 
       const fetchSnapshot = React.useCallback(async (showLoading) => {
         if (showLoading) setSnap((prev) => ({ ...prev, loading: true }))
         try {
-          const response = await fetch(ROUTE, { cache: 'no-store', headers: { accept: 'application/json' } })
-          if (!response.ok) throw new Error(`HTTP ${response.status}`)
-          const data = await response.json()
-          if (!data || data.ok !== true) throw new Error(data?.error || 'invalid response')
-          setSnap({ data, error: null, loading: false, at: Date.now() })
+          const response = await fetchWithTimeout(ROUTE, {
+            cache: 'no-store',
+            headers: { accept: 'application/json' },
+          })
+          const payload = await response.json().catch(() => null)
+          if (!response.ok || !payload || payload.ok !== true) {
+            const error = new Error(payload?.error || `HTTP ${response.status}`)
+            error.code = payload?.code ?? null
+            error.detail = payload ?? null
+            throw error
+          }
+          setSnap({
+            data: payload,
+            error: null,
+            errorCode: null,
+            errorDetail: null,
+            loading: false,
+            at: Date.now(),
+          })
         } catch (error) {
-          setSnap((prev) => ({ ...prev, loading: false, error: String(error?.message ?? error) }))
+          setSnap((prev) => ({
+            ...prev,
+            loading: false,
+            error: String(error?.message ?? error),
+            errorCode: error?.code ?? null,
+            errorDetail: error?.detail ?? null,
+          }))
         }
       }, [])
 
@@ -1189,7 +1608,7 @@ button.pb-wb-item{cursor:pointer}
                 ),
                 bulletSection(t, t('suggestions'), brief.suggestions),
                 bulletSection(t, t('conventions'), brief.conventions),
-                bulletSection(t, t('decisions'), brief.decisions),
+                bulletSection(t, t('briefDecisions'), brief.decisions),
                 bulletSection(t, t('nextSteps'), brief.nextSteps),
                 h(LogSection, { t, log: brief.log }),
                 h(QuestionSection, { t, questions: brief.openQuestions }),
@@ -1618,14 +2037,6 @@ button.pb-wb-item{cursor:pointer}
       }
     }
 
-    function readStoredSession() {
-      try {
-        return localStorage.getItem(SESSION_KEY)
-      } catch {
-        return null
-      }
-    }
-
     function storeSession(sessionId) {
       try {
         localStorage.setItem(SESSION_KEY, sessionId)
@@ -1710,85 +2121,298 @@ button.pb-wb-item{cursor:pointer}
       const inventory = useInventory(props)
       const snap = useSnapshot()
       const data = snap.data
+      const dataState = deriveDataState(snap)
       const [settings, setSettings] = React.useState(false)
       const gearRef = React.useRef(null)
+      const modalRef = React.useRef(null)
       React.useEffect(() => {
         if (!settings) return undefined
+        const modal = modalRef.current
+        const focusables = () =>
+          modal
+            ? Array.from(
+                modal.querySelectorAll(
+                  'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+                ),
+              )
+            : []
         const onKeyDown = (event) => {
           if (event.key === 'Escape') {
             setSettings(false)
             requestAnimationFrame(() => gearRef.current?.focus())
+            return
+          }
+          if (event.key !== 'Tab') return
+          const items = focusables()
+          if (items.length === 0) return
+          const index = items.indexOf(document.activeElement)
+          if (event.shiftKey && index <= 0) {
+            event.preventDefault()
+            items[items.length - 1].focus()
+          } else if (!event.shiftKey && (index === -1 || index === items.length - 1)) {
+            event.preventDefault()
+            items[0].focus()
           }
         }
+        requestAnimationFrame(() => focusables()[0]?.focus())
         window.addEventListener('keydown', onKeyDown)
         return () => window.removeEventListener('keydown', onKeyDown)
       }, [settings])
       const [receipts, setReceipts] = React.useState(receiptsVisible)
       const [reminder, setReminder] = React.useState(readReminderPreference)
       const [copied, setCopied] = React.useState(false)
+      const [copyError, setCopyError] = React.useState(null)
+      const [actionError, setActionError] = React.useState(null)
       const [replyKey, setReplyKey] = React.useState(null)
-      const [replyText, setReplyText] = React.useState('')
+      const [drafts, setDrafts] = React.useState({})
       const [replyBusy, setReplyBusy] = React.useState(false)
       const [replyError, setReplyError] = React.useState(null)
       const [replyNotice, setReplyNotice] = React.useState(null)
       const [workspaceMode, setWorkspaceMode] = React.useState(readWorkspaceMode)
       const [workspaceId, setWorkspaceId] = React.useState(readWorkspaceId)
       const [workspaceError, setWorkspaceError] = React.useState(null)
+      const [workspaceNotice, setWorkspaceNotice] = React.useState(null)
       const [workspaceSaving, setWorkspaceSaving] = React.useState(false)
       const [expandedQuestions, setExpandedQuestions] = React.useState(() => new Set())
       const [ignoredQuestions, setIgnoredQuestions] = React.useState(() => readIgnoredQuestions())
       const [acceptOpen, setAcceptOpen] = React.useState(() => new Set())
       const [reworkKey, setReworkKey] = React.useState(null)
-      const [reworkText, setReworkText] = React.useState('')
       const [acceptBusy, setAcceptBusy] = React.useState(false)
       const [acceptNotice, setAcceptNotice] = React.useState(null)
+      const [acceptError, setAcceptError] = React.useState(null)
+      const [draftFeedback, setDraftFeedback] = React.useState(null)
       const [hostState, setHostState] = React.useState('checking')
       const [pairsData, setPairsData] = React.useState(null)
+      const [contextData, setContextData] = React.useState(null)
+      const [refreshingAll, setRefreshingAll] = React.useState(false)
+      const [decisionBusy, setDecisionBusy] = React.useState(false)
+      const [decisionNotice, setDecisionNotice] = React.useState(null)
+      const [decisionError, setDecisionError] = React.useState(null)
+      const [supersedeKey, setSupersedeKey] = React.useState(null)
+      const [expandedDecision, setExpandedDecision] = React.useState(() => new Set())
+      const [confirmAction, setConfirmAction] = React.useState(null)
+      const [decisionsExpanded, setDecisionsExpanded] = React.useState(false)
+      const [pendingExpanded, setPendingExpanded] = React.useState(false)
+      const [todosExpanded, setTodosExpanded] = React.useState(false)
+      const currentSessionId = typeof props.sessionId === 'string' ? props.sessionId : ''
+      const mountedRef = React.useRef(true)
+      const sessionEpochRef = React.useRef(0)
+      const pairsSeqRef = React.useRef(0)
+      const contextSeqRef = React.useRef(0)
+      const refreshingRef = React.useRef(false)
+      const hostControlRef = React.useRef({ retry: () => {} })
+      const lastSavedWorkspaceRef = React.useRef({
+        mode: readWorkspaceMode(),
+        id: readWorkspaceId(),
+      })
+
+      const draftKeyFor = (kind, key) => (key ? `${kind}:${key}` : '')
+      const draftValue = (key) => (key ? drafts[key] ?? '' : '')
+      const setDraftValue = (key, value) => {
+        if (!key) return
+        setDrafts((current) => ({ ...current, [key]: value }))
+      }
+      const clearDraft = (key) => {
+        if (!key) return
+        setDrafts((current) => {
+          if (!(key in current)) return current
+          const next = { ...current }
+          delete next[key]
+          return next
+        })
+      }
+      const replyDraftKey = draftKeyFor('reply', replyKey)
+      const replyText = draftValue(replyDraftKey)
+      const reworkDraftKey = draftKeyFor('rework', reworkKey)
+      const reworkText = draftValue(reworkDraftKey)
+      const supersedeDraftKey = draftKeyFor('supersede', supersedeKey)
+      const supersedeText = draftValue(supersedeDraftKey)
+      const askConfirm = (kind, key) => setConfirmAction({ kind, key })
+      const isConfirming = (kind, key) => confirmAction?.kind === kind && confirmAction?.key === key
+      const clearConfirm = () => setConfirmAction(null)
+
+      React.useEffect(
+        () => () => {
+          mountedRef.current = false
+          sessionEpochRef.current += 1
+        },
+        [],
+      )
+
+      // A session switch or drawer close must not leave a stale write marked busy.
       React.useEffect(() => {
-        let cancelled = false
-        fetch(HOST_INFO_ROUTE, { cache: 'no-store', headers: { accept: 'application/json' } })
-          .then(async (response) => {
-            if (!response.ok) return null
-            return response.json()
-          })
-          .then((info) => {
-            if (cancelled) return
-            const compatible =
-              info?.ok === true &&
-              info.apiVersion === EXPECTED_HOST_API &&
-              Array.isArray(info.capabilities) &&
-              info.capabilities.includes('answer')
-            setHostState(compatible ? 'ready' : 'outdated')
-          })
-          .catch(() => {
-            if (!cancelled) setHostState('outdated')
-          })
-        return () => {
-          cancelled = true
-        }
-      }, [])
-      const pairsSessionId = props.sessionId || readStoredSession() || inventory.personal?.[0]?.id || ''
-      React.useEffect(() => {
-        if (!pairsSessionId) return undefined
-        let cancelled = false
-        const load = () => {
-          fetch(`/plugins/dsh-personal-bot/pairs?sessionId=${encodeURIComponent(pairsSessionId)}`, {
+        sessionEpochRef.current += 1
+        refreshingRef.current = false
+        setRefreshingAll(false)
+        setReplyBusy(false)
+        setAcceptBusy(false)
+        setDecisionBusy(false)
+        setWorkspaceSaving(false)
+        setReplyKey(null)
+        setDrafts({})
+        setReplyError(null)
+        setReplyNotice(null)
+        setAcceptError(null)
+        setAcceptNotice(null)
+        setDecisionError(null)
+        setDecisionNotice(null)
+        setDraftFeedback(null)
+        setReworkKey(null)
+        setSupersedeKey(null)
+        setConfirmAction(null)
+        setActionError(null)
+      }, [currentSessionId])
+
+      const loadContext = React.useCallback(async () => {
+        const seq = ++contextSeqRef.current
+        try {
+          const response = await fetchWithTimeout('/plugins/dsh-personal-bot/context', {
             cache: 'no-store',
             headers: { accept: 'application/json' },
           })
-            .then((response) => (response.ok ? response.json() : null))
-            .then((value) => {
-              if (!cancelled && value?.ok === true) setPairsData(value)
-            })
-            .catch(() => {})
+          const value = await response.json().catch(() => null)
+          if (!mountedRef.current || seq !== contextSeqRef.current) return false
+          if (value) setContextData(value)
+          return Boolean(value)
+        } catch {
+          if (mountedRef.current && seq === contextSeqRef.current) {
+            setContextData({ ok: false, enabled: false, code: 'CONTEXT_UNAVAILABLE' })
+          }
+          return false
         }
-        load()
-        const timer = setInterval(load, 5000)
+      }, [])
+
+      const loadPairs = React.useCallback(async () => {
+        const seq = ++pairsSeqRef.current
+        if (!currentSessionId) {
+          if (mountedRef.current) setPairsData(null)
+          return false
+        }
+        try {
+          const response = await fetchWithTimeout(
+            `/plugins/dsh-personal-bot/pairs?sessionId=${encodeURIComponent(currentSessionId)}`,
+            { cache: 'no-store', headers: { accept: 'application/json' } },
+          )
+          const value = response.ok ? await response.json().catch(() => null) : null
+          if (!mountedRef.current || seq !== pairsSeqRef.current) return false
+          if (value?.ok === true) {
+            setPairsData(value)
+            return true
+          }
+          return false
+        } catch {
+          return false
+        }
+      }, [currentSessionId])
+
+      React.useEffect(() => {
+        void loadContext()
+        const timer = setInterval(() => {
+          void loadContext()
+        }, 5000)
+        return () => clearInterval(timer)
+      }, [loadContext])
+
+      React.useEffect(() => {
+        pairsSeqRef.current += 1
+        setPairsData(null)
+        if (!currentSessionId) return undefined
+        void loadPairs()
+        const timer = setInterval(() => {
+          void loadPairs()
+        }, 5000)
+        return () => clearInterval(timer)
+      }, [currentSessionId, loadPairs])
+
+      React.useEffect(() => {
+        let cancelled = false
+        let timer = null
+        let attempt = 0
+        let inFlight = false
+        const schedule = () => {
+          if (cancelled) return
+          const delay = nextHostRetryDelay(attempt)
+          attempt += 1
+          timer = setTimeout(() => {
+            timer = null
+            void check()
+          }, delay)
+        }
+        const check = async () => {
+          if (cancelled || inFlight) return
+          inFlight = true
+          if (timer !== null) {
+            clearTimeout(timer)
+            timer = null
+          }
+          try {
+            const response = await fetchWithTimeout(
+              HOST_INFO_ROUTE,
+              { cache: 'no-store', headers: { accept: 'application/json' } },
+              HOST_TIMEOUT_MS,
+            )
+            if (cancelled) return
+            if (!response.ok) {
+              setHostState(classifyHostFailure(response.status))
+              schedule()
+              return
+            }
+            const info = await response.json().catch(() => null)
+            if (cancelled) return
+            const status = resolveHostStatus(info)
+            setHostState(status)
+            if (status === 'ready') attempt = 0
+            else schedule()
+          } catch {
+            if (cancelled) return
+            setHostState('unreachable')
+            schedule()
+          } finally {
+            inFlight = false
+          }
+        }
+        hostControlRef.current = {
+          retry: () => {
+            attempt = 0
+            if (timer !== null) {
+              clearTimeout(timer)
+              timer = null
+            }
+            void check()
+          },
+        }
+        void check()
         return () => {
           cancelled = true
-          clearInterval(timer)
+          if (timer !== null) clearTimeout(timer)
+          hostControlRef.current = { retry: () => {} }
         }
-      }, [pairsSessionId])
+      }, [])
+
+      const refreshAll = async () => {
+        if (refreshingRef.current) return
+        refreshingRef.current = true
+        setRefreshingAll(true)
+        try {
+          await Promise.allSettled([snap.reload(), loadPairs(), loadContext()])
+        } finally {
+          refreshingRef.current = false
+          if (mountedRef.current) setRefreshingAll(false)
+        }
+      }
+
+      const hostReady = hostState === 'ready'
+      const hostBlockMessage =
+        hostState === 'unreachable'
+          ? t('hostUnreachable')
+          : hostState === 'checking'
+            ? t('hostChecking')
+            : t('hostOutdated')
+      const writesAllowed = hostReady && data?.migrationRequired !== true
+      const writeBlockedMessage = data?.migrationRequired
+        ? t('migrationRequired')
+        : hostBlockMessage
+      const refreshing = refreshingAll || Boolean(snap.loading)
       const spaces = (data?.spaces ?? []).filter((space) => space.status === 'active')
       const running = inventory.sessions.filter(
         (session) => session.status?.running ?? session.running,
@@ -1811,6 +2435,7 @@ button.pb-wb-item{cursor:pointer}
             questionId: question.id,
             question: question.question,
             text: question.question,
+            at: question.lastAskedAt ?? null,
             space: space.name,
             sessionId: linked?.sessionId,
           })
@@ -1820,7 +2445,7 @@ button.pb-wb-item{cursor:pointer}
         ...waitingSessions.map((session) => ({
           key: `session:${session.id}`,
           kind: 'session',
-          text: `${session.title || session.displayTitle || t('noSessionTitle')}${t('sessionWaitSuffix')}`,
+          text: session.title || session.displayTitle || t('noSessionTitle'),
           space: session.workspace?.title || t('ungrouped'),
           sessionId: session.id,
         })),
@@ -1837,6 +2462,7 @@ button.pb-wb-item{cursor:pointer}
               title: task.title || t('noSessionTitle'),
               space: space.name,
               sessionId: task.sessionId,
+              startedAt: Date.parse(task.updatedAt ?? task.createdAt ?? '') || null,
             })
           } else if (task.status === 'queued') {
             todos.push({
@@ -1876,77 +2502,112 @@ button.pb-wb-item{cursor:pointer}
           title,
           h('span', { className: 'pb-wb-count' }, String(Number.isFinite(count) ? count : badge ?? '')),
         )
+      const emptyBlock = (text) => [
+        h('p', { className: 'pb-drawer-empty' }, text),
+        h('p', { className: 'pb-drawer-hint' }, t('emptyNextHint')),
+      ]
       const openSession = (sessionId) => {
-        if (sessionId && typeof props.openSession === 'function') props.openSession(sessionId)
+        setActionError(null)
+        if (!sessionId || typeof props.openSession !== 'function') {
+          setActionError(t('openSessionFailed'))
+          return
+        }
+        try {
+          if (props.openSession(sessionId) === false) setActionError(t('openSessionFailed'))
+        } catch {
+          setActionError(t('openSessionFailed'))
+        }
       }
       const close = () => {
-        if (typeof props.closeDrawer === 'function') props.closeDrawer()
+        setActionError(null)
+        try {
+          if (typeof props.closeDrawer !== 'function' || props.closeDrawer() === false) {
+            setActionError(t('closeDrawerFailed'))
+          }
+        } catch {
+          setActionError(t('closeDrawerFailed'))
+        }
       }
       const submitAnswer = async (item) => {
         const answer = replyText.trim()
         if (!answer || replyBusy) return
-        if (hostState !== 'ready') {
-          setReplyError(t('hostOutdated'))
-          setHostState('outdated')
+        if (!writesAllowed) {
+          setReplyError(writeBlockedMessage)
           return
         }
-        setReplyBusy(true)
         setReplyError(null)
-        let fallbackSessionId
-        try {
-          fallbackSessionId = localStorage.getItem('personal-bot.session') || undefined
-        } catch {
-          fallbackSessionId = undefined
-        }
-        try {
-          const response = await fetch('/plugins/dsh-personal-bot/answer', {
-            method: 'POST',
-            headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({
-              spaceId: item.spaceId,
-              questionId: item.questionId,
-              question: item.question,
-              fallbackSessionId,
-              answer,
-            }),
-          })
-          let result = {}
-          try {
-            result = await response.json()
-          } catch {
-            result = {}
-          }
-          if (!response.ok || result.ok !== true) {
-            if (response.status === 404 || response.status === 405 || /GET only/i.test(result.error ?? '')) {
-              setHostState('outdated')
-              throw new Error(t('hostOutdated'))
+        const fallbackSessionId = currentSessionId || undefined
+        const epoch = sessionEpochRef.current
+        const isCurrent = () => sessionEpochRef.current === epoch
+        await runWithBusy(
+          setReplyBusy,
+          async () => {
+            try {
+              const response = await fetchWithTimeout('/plugins/dsh-personal-bot/answer', {
+                method: 'POST',
+                headers: { 'content-type': 'application/json' },
+                body: JSON.stringify({
+                  spaceId: item.spaceId,
+                  questionId: item.questionId,
+                  question: item.question,
+                  fallbackSessionId,
+                  answer,
+                }),
+              })
+              let result = {}
+              try {
+                result = await response.json()
+              } catch {
+                result = {}
+              }
+              if (!response.ok || result.ok !== true) {
+                if (isWriteRouteMissing(response, result)) {
+                  setHostState('outdated')
+                  hostControlRef.current.retry()
+                  const outdated = new Error(t('hostOutdated'))
+                  outdated.code = 'HOST_OUTDATED'
+                  throw outdated
+                }
+                throw responseError(response, result, `HTTP ${response.status}`)
+              }
+              if (!isCurrent()) return
+              setReplyKey(null)
+              clearDraft(replyDraftKey)
+              await snap.reload()
+              if (!isCurrent()) return
+              if (result.delivered === false) {
+                setReplyNotice(null)
+                setReplyError(t('replySavedOnly'))
+              } else {
+                setReplyError(null)
+                setReplyNotice(t('answerSaved'))
+              }
+            } catch (error) {
+              if (isCurrent()) {
+                setReplyError(`${t('answerError')}${humanizeError(error, t)}`)
+              }
             }
-            throw new Error(result.error ?? `HTTP ${response.status}`)
-          }
-          setReplyKey(null)
-          setReplyText('')
-          await snap.reload()
-          setReplyNotice(t('answerSaved'))
-          if (result.delivered === false) {
-            setReplyError(
-              `${t('replySavedOnly')}${result.deliveryError ? `（${result.deliveryError}）` : ''}`,
-            )
-          }
-        } catch (error) {
-          setReplyError(`${t('answerError')}${String(error?.message ?? error)}`)
-        } finally {
-          setReplyBusy(false)
-        }
+          },
+          isCurrent,
+        )
       }
       const copyPath = () => {
-        if (!data?.dataDir || !navigator.clipboard?.writeText) return
+        setCopyError(null)
+        if (!data?.dataDir) {
+          setCopyError(t('copyFailed'))
+          return
+        }
+        if (!navigator.clipboard?.writeText) {
+          setCopyError(t('copyFailed'))
+          return
+        }
         navigator.clipboard
           .writeText(data.dataDir)
           .then(() => {
             setCopied(true)
             setTimeout(() => setCopied(false), 1200)
           })
-          .catch(() => {})
+          .catch(() => setCopyError(t('copyFailed')))
       }
       const toggleReceipts = (event) => {
         const checked = event.target.checked
@@ -1959,49 +2620,110 @@ button.pb-wb-item{cursor:pointer}
       }
       const saveWorkspaceMode = async (mode, id) => {
         if (workspaceSaving) return
-        setWorkspaceSaving(true)
+        const previous = lastSavedWorkspaceRef.current
+        if (!writesAllowed) {
+          setWorkspaceError(writeBlockedMessage)
+          setWorkspaceMode(previous.mode)
+          setWorkspaceId(previous.id)
+          return
+        }
+        if (mode === 'project' && !id) {
+          setWorkspaceError(t('workspaceNoProject'))
+          return
+        }
         setWorkspaceError(null)
-        try {
-          if (mode === 'project') {
-            const picked = inventory.workspaces.find((workspace) => workspace.workspaceId === id)
-            if (!picked) throw new Error(t('workspaceError') + '未选择项目')
-            const checked = await fetch('/plugins/dsh-personal-bot/workspace-check', {
-              method: 'POST',
-              headers: { 'content-type': 'application/json' },
-              body: JSON.stringify({ path: picked.path }),
-            })
-            let result = {}
+        setWorkspaceNotice(null)
+        const epoch = sessionEpochRef.current
+        const isCurrent = () => sessionEpochRef.current === epoch
+        await runWithBusy(
+          setWorkspaceSaving,
+          async () => {
             try {
-              result = await checked.json()
-            } catch {
-              result = {}
+              if (mode === 'project') {
+                const picked = inventory.workspaces.find((workspace) => workspace.workspaceId === id)
+                if (!picked) throw new Error(t('workspaceNoProject'))
+                const checked = await fetchWithTimeout('/plugins/dsh-personal-bot/workspace-check', {
+                  method: 'POST',
+                  headers: { 'content-type': 'application/json' },
+                  body: JSON.stringify({ path: picked.path }),
+                })
+                let result = {}
+                try {
+                  result = await checked.json()
+                } catch {
+                  result = {}
+                }
+                if (!checked.ok || result.ok !== true) {
+                  if (isWriteRouteMissing(checked, result)) {
+                    setHostState('outdated')
+                    hostControlRef.current.retry()
+                    const outdated = new Error(t('hostOutdated'))
+                    outdated.code = 'HOST_OUTDATED'
+                    throw outdated
+                  }
+                  throw responseError(checked, result, t('errorWorkspace'))
+                }
+              } else {
+                const created = await fetchWithTimeout('/plugins/dsh-personal-bot/assistant-workspace', {
+                  method: 'POST',
+                })
+                let result = {}
+                try {
+                  result = await created.json()
+                } catch {
+                  result = {}
+                }
+                if (!created.ok || result.ok !== true) {
+                  if (isWriteRouteMissing(created, result)) {
+                    setHostState('outdated')
+                    hostControlRef.current.retry()
+                    const outdated = new Error(t('hostOutdated'))
+                    outdated.code = 'HOST_OUTDATED'
+                    throw outdated
+                  }
+                  throw responseError(created, result, t('errorWorkspace'))
+                }
+              }
+              if (!isCurrent()) return
+              setWorkspaceMode(mode)
+              setWorkspaceId(id || '')
+              storeWorkspaceChoice(mode, id)
+              lastSavedWorkspaceRef.current = { mode, id: id || '' }
+              setWorkspaceNotice(t('workspaceSaved'))
+              if (typeof snap.reload === 'function') await snap.reload()
+            } catch (error) {
+              if (!isCurrent()) return
+              setWorkspaceError(humanizeError(error, t))
+              setWorkspaceMode(previous.mode)
+              setWorkspaceId(previous.id)
             }
-            if (!checked.ok || result.ok !== true) {
-              throw new Error(result.error || t('workspaceError'))
-            }
-          } else {
-            const created = await fetch('/plugins/dsh-personal-bot/assistant-workspace', { method: 'POST' })
-            let result = {}
-            try {
-              result = await created.json()
-            } catch {
-              result = {}
-            }
-            if (!created.ok || result.ok !== true) {
-              throw new Error(result.error || t('workspaceError'))
-            }
-          }
-          setWorkspaceMode(mode)
-          setWorkspaceId(id || '')
-          storeWorkspaceChoice(mode, id)
-        } catch (error) {
-          setWorkspaceError(`${t('workspaceError')}${String(error?.message ?? error)}`)
+          },
+          isCurrent,
+        )
+      }
+
+      const changeWorkspaceMode = (mode) => {
+        setWorkspaceError(null)
+        setWorkspaceNotice(null)
+        if (mode === 'dedicated') {
           setWorkspaceMode('dedicated')
           setWorkspaceId('')
-          storeWorkspaceChoice('dedicated', '')
-        } finally {
-          setWorkspaceSaving(false)
+          void saveWorkspaceMode('dedicated', '')
+          return
         }
+        // Do not bind the first project just because the radio was clicked.
+        setWorkspaceMode('project')
+        setWorkspaceId('')
+      }
+      const onWorkspaceSelect = (event) => {
+        const id = event.target.value
+        setWorkspaceId(id)
+        setWorkspaceNotice(null)
+        if (!id) {
+          setWorkspaceError(t('workspaceNoProject'))
+          return
+        }
+        void saveWorkspaceMode('project', id)
       }
 
       const header = h(
@@ -2013,7 +2735,14 @@ button.pb-wb-item{cursor:pointer}
           { className: 'pb-drawer-actions' },
           h(
             'button',
-            { type: 'button', className: 'pb-drawer-action', title: t('refresh'), onClick: snap.reload },
+            {
+              type: 'button',
+              className: 'pb-drawer-action',
+              title: refreshing ? t('refreshing') : t('refresh'),
+              'aria-label': refreshing ? t('refreshing') : t('refresh'),
+              disabled: refreshing,
+              onClick: refreshAll,
+            },
             '↻',
           ),
           h(
@@ -2023,11 +2752,22 @@ button.pb-wb-item{cursor:pointer}
               type: 'button',
               className: `pb-drawer-action${settings ? ' is-active' : ''}`,
               title: t('settings'),
+              'aria-label': t('settings'),
               onClick: () => setSettings((value) => !value),
             },
             '⚙',
           ),
-          h('button', { type: 'button', className: 'pb-drawer-action', title: t('close'), onClick: close }, '×'),
+          h(
+            'button',
+            {
+              type: 'button',
+              className: 'pb-drawer-action',
+              title: t('close'),
+              'aria-label': t('close'),
+              onClick: close,
+            },
+            '×',
+          ),
         ),
       )
 
@@ -2047,16 +2787,28 @@ button.pb-wb-item{cursor:pointer}
             h(
               'div',
               {
+                ref: modalRef,
                 className: 'pb-modal',
                 role: 'dialog',
                 'aria-modal': 'true',
+                'aria-labelledby': 'pb-settings-title',
                 onClick: (event) => event.stopPropagation(),
               },
               h(
                 'header',
                 { className: 'pb-modal-head' },
-                h('h2', null, t('settings')),
-                h('button', { type: 'button', className: 'pb-drawer-action', title: t('close'), onClick: closeSettings }, '×'),
+                h('h2', { id: 'pb-settings-title' }, t('settings')),
+                h(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'pb-drawer-action',
+                    title: t('close'),
+                    'aria-label': t('close'),
+                    onClick: closeSettings,
+                  },
+                  '×',
+                ),
               ),
               h(
                 'div',
@@ -2083,6 +2835,7 @@ button.pb-wb-item{cursor:pointer}
                 h('option', { value: 'evening' }, t('reminderEvening')),
               ),
             ),
+            h('p', { className: 'pb-drawer-hint' }, t('reminderNotImplemented')),
           ),
           h(
             'section',
@@ -2096,6 +2849,7 @@ button.pb-wb-item{cursor:pointer}
                 h('span', { className: 'pb-drawer-muted' }, t('notConnected')),
               ),
             ),
+            h('p', { className: 'pb-drawer-hint' }, t('channelsNotImplemented')),
           ),
           h(
             'section',
@@ -2109,8 +2863,8 @@ button.pb-wb-item{cursor:pointer}
                 type: 'radio',
                 name: 'pb-workspace-mode',
                 checked: workspaceMode === 'dedicated',
-                disabled: workspaceSaving,
-                onChange: () => saveWorkspaceMode('dedicated', ''),
+                disabled: workspaceSaving || !writesAllowed,
+                onChange: () => changeWorkspaceMode('dedicated'),
               }),
             ),
             h(
@@ -2121,19 +2875,22 @@ button.pb-wb-item{cursor:pointer}
                 type: 'radio',
                 name: 'pb-workspace-mode',
                 checked: workspaceMode === 'project',
-                disabled: workspaceSaving,
-                onChange: () =>
-                  saveWorkspaceMode('project', workspaceId || inventory.workspaces[0]?.workspaceId || ''),
+                disabled: workspaceSaving || !writesAllowed,
+                onChange: () => changeWorkspaceMode('project'),
               }),
             ),
             h(
               'select',
               {
                 value: workspaceId,
-                disabled: workspaceSaving || workspaceMode !== 'project',
-                onChange: (event) => saveWorkspaceMode('project', event.target.value),
+                disabled: workspaceSaving || !writesAllowed || workspaceMode !== 'project',
+                onChange: onWorkspaceSelect,
               },
-              h('option', { value: '' }, t('workspaceProject')),
+              h(
+                'option',
+                { value: '' },
+                workspaceMode === 'project' ? t('workspacePickProject') : t('workspaceProject'),
+              ),
               inventory.workspaces.map((workspace) =>
                 h(
                   'option',
@@ -2145,13 +2902,28 @@ button.pb-wb-item{cursor:pointer}
               ),
             ),
             h('p', { className: 'pb-drawer-hint' }, t('workspaceOnlyNew')),
+            workspaceMode === 'project' && !workspaceId
+              ? h('p', { className: 'pb-drawer-hint' }, t('workspacePickHint'))
+              : null,
+            !writesAllowed
+              ? h(
+                  'p',
+                  { className: 'pb-drawer-hint' },
+                  data?.migrationRequired ? t('migrationRequired') : t('hostWriteBlocked'),
+                )
+              : null,
+            workspaceNotice
+              ? h('p', { className: 'pb-drawer-success', role: 'status', 'aria-live': 'polite' }, workspaceNotice)
+              : null,
             data?.assistantWorkspace?.path
               ? h('code', { className: 'pb-drawer-path' }, data.assistantWorkspace.path)
               : null,
             data?.assistantWorkspaceError
-              ? h('p', { className: 'pb-drawer-error' }, data.assistantWorkspaceError)
+              ? h('p', { className: 'pb-drawer-error', role: 'alert' }, t('errorWorkspace'))
               : null,
-            workspaceError ? h('p', { className: 'pb-drawer-error' }, workspaceError) : null,
+            workspaceError
+              ? h('p', { className: 'pb-drawer-error', role: 'alert' }, workspaceError)
+              : null,
           ),
           h(
             'section',
@@ -2168,15 +2940,25 @@ button.pb-wb-item{cursor:pointer}
               ),
             ),
             h('code', { className: 'pb-drawer-path' }, data?.dataDir || '…'),
+            copyError ? h('p', { className: 'pb-drawer-error', role: 'alert' }, copyError) : null,
           ),
         ),
       )
     )
       : null
 
-      const pendingQuestions = (pairsData?.pending ?? [])
+      const sessionPairs =
+        pairsData && currentSessionId && pairsData.sessionId === currentSessionId ? pairsData : null
+      const briefQuestionTexts = new Set()
+      for (const space of spaces) {
+        for (const question of space.brief?.openQuestions ?? []) {
+          if (question?.question) briefQuestionTexts.add(normalizeQuestionText(question.question))
+        }
+      }
+      const pendingQuestions = (sessionPairs?.pending ?? [])
         .flatMap((pair) => (pair.questions ?? []).map((question) => ({ key: String(question.id), question })))
         .filter((entry) => !ignoredQuestions.has(entry.key))
+        .filter((entry) => !briefQuestionTexts.has(normalizeQuestionText(entry.question.text)))
       const reviewTasks = []
       for (const space of spaces) {
         for (const task of Array.isArray(space.tasks) ? space.tasks : []) {
@@ -2184,6 +2966,10 @@ button.pb-wb-item{cursor:pointer}
         }
       }
       const handlingTotal = waiting.length + pendingQuestions.length + reviewTasks.length
+      const visiblePending = pendingExpanded
+        ? pendingQuestions
+        : pendingQuestions.slice(0, DRAWER_PAGE_SIZE)
+      const visibleTodos = todosExpanded ? todos : todos.slice(0, DRAWER_PAGE_SIZE)
       const ignoreQuestion = (question) => {
         setIgnoredQuestions((current) => {
           const next = new Set(current)
@@ -2192,38 +2978,184 @@ button.pb-wb-item{cursor:pointer}
           return next
         })
       }
-      const draftQuestion = (question) => {
-        if (!pairsSessionId || typeof props.insertDraft !== 'function') {
-          setAcceptNotice(t('draftUnavailable'))
-          return
+      const draftFailureMessage = (result) => {
+        if (result?.reason === 'no-input') return t('draftNoInput')
+        if (result?.reason === 'no-session') return t('openSessionFirst')
+        return t('draftFailed')
+      }
+      /**
+       * Insert text into the composer of the current session and report the
+       * host's real result. Never claim success when `insertDraft` declined.
+       */
+      const insertDraftIntoCurrentSession = (text, where = 'handling') => {
+        setAcceptNotice(null)
+        setAcceptError(null)
+        setDraftFeedback(null)
+        if (!currentSessionId) {
+          setDraftFeedback({ tone: 'error', text: t('openSessionFirst'), where })
+          return false
         }
-        props.insertDraft(pairsSessionId, question.text)
-        setAcceptNotice(t('draftInserted'))
+        if (typeof props.insertDraft !== 'function') {
+          setDraftFeedback({ tone: 'error', text: t('draftUnavailable'), where })
+          return false
+        }
+        let result
+        try {
+          result = props.insertDraft(currentSessionId, text)
+        } catch {
+          setDraftFeedback({ tone: 'error', text: t('draftFailed'), where })
+          return false
+        }
+        if (result === true || result?.ok === true) {
+          setDraftFeedback({ tone: 'success', text: t('draftInserted'), where })
+          return true
+        }
+        setDraftFeedback({ tone: 'error', text: draftFailureMessage(result), where })
+        return false
+      }
+      const draftQuestion = (question) => {
+        insertDraftIntoCurrentSession(question.text, 'handling')
       }
       const submitAcceptance = async (task, decision) => {
         const reason = decision === 'rework' ? reworkText.trim() : ''
         if (decision === 'rework' && !reason) {
-          setAcceptNotice(t('reworkReasonRequired'))
+          setAcceptError(t('reworkReasonRequired'))
           return
         }
-        setAcceptBusy(true)
-        setAcceptNotice(null)
-        try {
-          const response = await fetch('/plugins/dsh-personal-bot/accept-task', {
-            method: 'POST',
-            headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({ taskId: task.id, decision, reason }),
-          })
-          const result = await response.json().catch(() => ({}))
-          if (!response.ok || result.ok !== true) throw new Error(result.error || 'HTTP ' + response.status)
-          setAcceptNotice(decision === 'accept' ? t('acceptedNotice') : t('reworkSentNotice'))
-          setReworkKey(null)
-          setReworkText('')
-        } catch (error) {
-          setAcceptNotice(String(error?.message ?? error))
-        } finally {
-          setAcceptBusy(false)
+        if (!writesAllowed) {
+          setAcceptError(writeBlockedMessage)
+          return
         }
+        setAcceptNotice(null)
+        setAcceptError(null)
+        setDraftFeedback(null)
+        const epoch = sessionEpochRef.current
+        const isCurrent = () => sessionEpochRef.current === epoch
+        await runWithBusy(
+          setAcceptBusy,
+          async () => {
+            try {
+              const response = await fetchWithTimeout('/plugins/dsh-personal-bot/accept-task', {
+                method: 'POST',
+                headers: { 'content-type': 'application/json' },
+                body: JSON.stringify({ taskId: task.id, decision, reason }),
+              })
+              const result = await response.json().catch(() => ({}))
+              if (!response.ok || result.ok !== true) {
+                if (isWriteRouteMissing(response, result)) {
+                  setHostState('outdated')
+                  hostControlRef.current.retry()
+                  const outdated = new Error(t('hostOutdated'))
+                  outdated.code = 'HOST_OUTDATED'
+                  throw outdated
+                }
+                throw responseError(response, result, 'HTTP ' + response.status)
+              }
+              if (!isCurrent()) return
+              if (typeof snap.reload === 'function') await snap.reload()
+              if (!isCurrent()) return
+              setAcceptNotice(decision === 'accept' ? t('acceptedNotice') : t('reworkSentNotice'))
+              setReworkKey(null)
+              clearDraft(reworkDraftKey)
+            } catch (error) {
+              if (isCurrent()) setAcceptError(humanizeError(error, t))
+            }
+          },
+          isCurrent,
+        )
+      }
+
+      const decisionRows = (data?.decisions ?? []).filter(
+        (decision) => decision && (decision.status === 'active' || decision.status === 'candidate'),
+      )
+      const decisionCandidates = decisionRows.filter((decision) => decision.status === 'candidate')
+      const orderedDecisions = [...decisionRows].sort(
+        (left, right) =>
+          Number(left.status !== 'candidate') - Number(right.status !== 'candidate'),
+      )
+      const visibleDecisions = decisionsExpanded
+        ? orderedDecisions
+        : orderedDecisions.slice(0, DRAWER_PAGE_SIZE)
+      const contextInfo = contextData?.context ?? data?.context ?? null
+      const contextAvailable = Boolean(contextData && contextData.ok === true && contextData.enabled !== false)
+      const rawPackChars = contextInfo?.packChars
+      const packCharCount =
+        rawPackChars === null || rawPackChars === undefined || rawPackChars === ''
+          ? NaN
+          : Number(rawPackChars)
+      const packLabel = Number.isFinite(packCharCount)
+        ? packCharCount >= 1000
+          ? `${(packCharCount / 1000).toFixed(1)}k`
+          : String(packCharCount)
+        : '—'
+      const contextPercentNumber = readContextPercent(contextInfo?.percent)
+      const contextPercent = contextPercentLabel(contextInfo?.percent)
+      const contextStale = Boolean(contextInfo?.stale)
+      const contextPending = Boolean(contextInfo?.pendingInjection)
+      const contextDegraded = Boolean(contextInfo?.degraded)
+      const contextNotes = [
+        contextInfo && contextPercentNumber === null ? t('contextNoSample') : null,
+        contextStale ? t('contextStale') : null,
+        contextPending ? t('contextPendingInjection') : null,
+        contextDegraded ? t('contextDegraded') : null,
+      ].filter(Boolean)
+      const contextTone = !contextAvailable
+        ? ' is-error'
+        : contextInfo?.critical || contextInfo?.gate
+          ? ' is-error'
+          : contextStale || contextDegraded || contextInfo?.warn
+            ? ' is-warn'
+            : ''
+      const contextLabel = contextInfo
+        ? `${t('contextLine')
+            .replace('{percent}', contextPercent)
+            .replace('{pack}', packLabel)
+            .replace('{count}', String(contextInfo?.compactionCount ?? 0))}${contextNotes.length ? ` · ${contextNotes.join(' · ')}` : ''}${contextAvailable ? '' : ` · ${t('contextUnavailable')}`}`
+        : contextData
+          ? t('contextUnavailable')
+          : null
+      const submitDecision = async (path, body, successKey) => {
+        if (decisionBusy) return
+        if (!writesAllowed) {
+          setDecisionError(writeBlockedMessage)
+          return
+        }
+        setDecisionError(null)
+        setDecisionNotice(null)
+        const epoch = sessionEpochRef.current
+        const isCurrent = () => sessionEpochRef.current === epoch
+        await runWithBusy(
+          setDecisionBusy,
+          async () => {
+            try {
+              const response = await fetchWithTimeout(`/plugins/dsh-personal-bot${path}`, {
+                method: 'POST',
+                headers: { 'content-type': 'application/json' },
+                body: JSON.stringify(body),
+              })
+              const result = await response.json().catch(() => null)
+              if (!response.ok || result?.ok !== true) {
+                if (isWriteRouteMissing(response, result)) {
+                  setHostState('outdated')
+                  hostControlRef.current.retry()
+                  const outdated = new Error(t('hostOutdated'))
+                  outdated.code = 'HOST_OUTDATED'
+                  throw outdated
+                }
+                throw responseError(response, result, `HTTP ${response.status}`)
+              }
+              if (!isCurrent()) return
+              if (typeof snap.reload === 'function') await snap.reload()
+              if (!isCurrent()) return
+              setDecisionNotice(t(successKey))
+              setSupersedeKey(null)
+              clearDraft(supersedeDraftKey)
+            } catch (error) {
+              if (isCurrent()) setDecisionError(humanizeError(error, t))
+            }
+          },
+          isCurrent,
+        )
       }
 
       const rowShell = (key, tag, tagClass, content, actions, extra) =>
@@ -2240,26 +3172,175 @@ button.pb-wb-item{cursor:pointer}
           ),
         )
 
+      const hostBanner =
+        hostState !== 'ready'
+          ? h(
+              'div',
+              { className: 'pb-drawer-banner' },
+              h(
+                'span',
+                null,
+                hostState === 'checking'
+                  ? t('hostChecking')
+                  : hostState === 'unreachable'
+                    ? t('hostUnreachable')
+                    : `${t('hostOutdated')} ${t('hostCapabilities')}`,
+              ),
+              hostState !== 'checking'
+                ? h(
+                    'button',
+                    {
+                      type: 'button',
+                      className: 'pb-drawer-text-button',
+                      onClick: () => hostControlRef.current.retry(),
+                    },
+                    t('retry'),
+                  )
+                : null,
+            )
+          : null
+      const sessionHint = !currentSessionId
+        ? h('p', { className: 'pb-drawer-banner' }, t('openSessionFirstHint'))
+        : null
+      const stateErrorDetail = snap.errorDetail ?? {}
+      const stateErrorCode =
+        snap.errorCode === 'STATE_MISSING' || snap.errorCode === 'STATE_CORRUPT'
+          ? snap.errorCode
+          : null
+      const stateBackupPath =
+        typeof stateErrorDetail.backup === 'string' ? stateErrorDetail.backup : ''
+      const stateCorruptPath =
+        typeof stateErrorDetail.corruptCopy === 'string' ? stateErrorDetail.corruptCopy : ''
+      const stateLogPath = typeof stateErrorDetail.log === 'string' ? stateErrorDetail.log : ''
+      const stateErrorBanner = stateErrorCode
+        ? h(
+            'p',
+            { className: 'pb-drawer-banner is-error', role: 'alert' },
+            h(
+              'span',
+              null,
+              stateErrorCode === 'STATE_MISSING' ? t('stateMissing') : t('stateCorrupt'),
+              ' ',
+              stateBackupPath
+                ? t('stateBackup').replace('{path}', stateBackupPath)
+                : t('stateNoBackup'),
+              stateLogPath ? ` ${t('stateLog').replace('{path}', stateLogPath)}` : '',
+              stateErrorCode === 'STATE_CORRUPT' && stateCorruptPath
+                ? ` ${t('stateCorruptCopy').replace('{path}', stateCorruptPath)}`
+                : '',
+            ),
+            h(
+              'button',
+              {
+                type: 'button',
+                className: 'pb-drawer-text-button',
+                onClick: refreshAll,
+                disabled: refreshingAll,
+              },
+              t('retry'),
+            ),
+          )
+        : null
+      const refreshingBanner = refreshingAll
+        ? h('p', { className: 'pb-drawer-banner' }, t('refreshing'))
+        : null
+      const actionErrorBanner = actionError
+        ? h('p', { className: 'pb-drawer-banner is-error', role: 'alert' }, actionError)
+        : null
+      const snapErrorText =
+        snap.errorCode === 'STATE_MISSING' || snap.errorCode === 'STATE_CORRUPT'
+          ? ''
+          : snap.error === REQUEST_TIMEOUT_CODE
+            ? t('requestTimeout')
+            : snap.error
+      const dataStateBlock =
+        dataState === 'loading'
+          ? h('div', { className: 'pb-drawer-state' }, h('p', null, t('drawerLoading')))
+          : dataState === 'error'
+            ? h(
+                'div',
+                { className: 'pb-drawer-state' },
+                h(
+                  'p',
+                  null,
+                  `${t('drawerLoadFailed')}${snapErrorText ? `：${snapErrorText}` : ''}`,
+                ),
+                h(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'pb-drawer-text-button',
+                    onClick: refreshAll,
+                    disabled: refreshingAll,
+                  },
+                  t('retry'),
+                ),
+              )
+            : null
+      const staleBanner =
+        dataState === 'stale'
+          ? h(
+              'p',
+              { className: 'pb-drawer-banner is-warn', role: 'status' },
+              h('span', null, t('drawerStale').replace('{time}', fmtClock(snap.at))),
+              h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'pb-drawer-text-button',
+                  onClick: refreshAll,
+                  disabled: refreshingAll,
+                },
+                t('retry'),
+              ),
+            )
+          : null
+      const contextBanner = contextLabel
+        ? h('p', { className: `pb-drawer-banner${contextTone}`, role: 'status' }, contextLabel)
+        : null
+      const migrationBanner = data?.migrationRequired
+        ? h('p', { className: 'pb-drawer-banner is-error', role: 'alert' }, t('migrationRequired'))
+        : null
+      const freshBanner = data?.missing
+        ? h('p', { className: 'pb-drawer-banner' }, t('freshInstallHint'))
+        : null
+
+      if (dataStateBlock) {
+        return h(
+          'div',
+          { className: 'pb-drawer' },
+          h('style', null, CSS),
+          header,
+          hostBanner,
+          sessionHint,
+          stateErrorBanner,
+          actionErrorBanner,
+          refreshingBanner,
+          dataStateBlock,
+          settingsModal,
+        )
+      }
+
       return h(
         'div',
         { className: 'pb-drawer' },
         h('style', null, CSS),
         header,
-        hostState !== 'ready'
-          ? h(
-              'div',
-              { className: 'pb-drawer-banner' },
-              hostState === 'checking'
-                ? t('hostChecking')
-                : `${t('hostOutdated')} ${t('hostCapabilities')}`,
-            )
-          : null,
+        hostBanner,
+        sessionHint,
+        stateErrorBanner,
+        actionErrorBanner,
+        refreshingBanner,
+        staleBanner,
+        contextBanner,
+        migrationBanner,
+        freshBanner,
         h(
           'section',
           { className: 'pb-drawer-section' },
-          sectionHead(t('runningTasks'), runningTasks.length + runningSessions.length),
+          sectionHead(t('runningNow'), runningTasks.length + runningSessions.length),
           runningTasks.length === 0 && runningSessions.length === 0
-            ? h('p', { className: 'pb-drawer-empty' }, t('nothingRunningTasks'))
+            ? emptyBlock(t('nothingRunningTasks'))
             : [
                 ...runningTasks.map((task) =>
                   h(
@@ -2268,17 +3349,18 @@ button.pb-wb-item{cursor:pointer}
                       key: task.key,
                       type: 'button',
                       className: 'pb-wb-item pb-wb-run',
+                      title: task.sessionId ? undefined : t('taskNoSession'),
                       disabled: !task.sessionId,
                       onClick: () => {
                         if (task.sessionId) openSession(task.sessionId)
                       },
                     },
-                    h('span', { className: 'pb-wb-dot' }),
+                    h('span', { className: 'pb-wb-dot', 'aria-hidden': true }),
                     h(
                       'span',
                       { className: 'pb-wb-main' },
-                      h('span', { className: 'pb-wb-title' }, task.space),
-                      h('span', { className: 'pb-wb-sub' }, task.title),
+                      h('span', { className: 'pb-wb-title', title: task.space }, task.space),
+                      h('span', { className: 'pb-wb-sub', title: task.title }, task.title),
                     ),
                     task.startedAt
                       ? h(
@@ -2301,12 +3383,13 @@ button.pb-wb-item{cursor:pointer}
                     },
                     h('span', {
                       className: `pb-wb-dot${session.status?.pendingInteraction ? ' is-waiting' : ''}`,
+                      'aria-hidden': true,
                     }),
                     h(
                       'span',
                       { className: 'pb-wb-main' },
-                      h('span', { className: 'pb-wb-title' }, session.workspace?.title || t('ungrouped')),
-                      h('span', { className: 'pb-wb-sub' }, session.title || session.displayTitle || t('noSessionTitle')),
+                      h('span', { className: 'pb-wb-title', title: session.workspace?.title || t('ungrouped') }, session.workspace?.title || t('ungrouped')),
+                      h('span', { className: 'pb-wb-sub', title: session.title || session.displayTitle || t('noSessionTitle') }, session.title || session.displayTitle || t('noSessionTitle')),
                     ),
                     h('span', { className: 'pb-wb-meta' }, fmtElapsed(Date.now() - started)),
                   )
@@ -2316,11 +3399,39 @@ button.pb-wb-item{cursor:pointer}
           'section',
           { className: 'pb-drawer-section' },
           sectionHead(t('handling'), handlingTotal),
-          replyError ? h('p', { className: 'pb-drawer-error' }, replyError) : null,
-          replyNotice ? h('p', { className: 'pb-drawer-success' }, replyNotice) : null,
-          acceptNotice ? h('p', { className: 'pb-drawer-success' }, acceptNotice) : null,
+          decisionCandidates.length
+            ? h(
+                'p',
+                { className: 'pb-drawer-hint' },
+                t('candidateElsewhere').replace('{count}', String(decisionCandidates.length)),
+              )
+            : null,
+          replyError
+            ? h('p', { className: 'pb-drawer-error', role: 'alert' }, replyError)
+            : null,
+          replyNotice
+            ? h('p', { className: 'pb-drawer-success', role: 'status', 'aria-live': 'polite' }, replyNotice)
+            : null,
+          acceptError
+            ? h('p', { className: 'pb-drawer-error', role: 'alert' }, acceptError)
+            : null,
+          acceptNotice
+            ? h('p', { className: 'pb-drawer-success', role: 'status', 'aria-live': 'polite' }, acceptNotice)
+            : null,
+          draftFeedback?.where === 'handling'
+            ? h(
+                'p',
+                {
+                  className:
+                    draftFeedback.tone === 'error' ? 'pb-drawer-error' : 'pb-drawer-success',
+                  role: draftFeedback.tone === 'error' ? 'alert' : 'status',
+                  'aria-live': draftFeedback.tone === 'error' ? 'assertive' : 'polite',
+                },
+                draftFeedback.text,
+              )
+            : null,
           handlingTotal === 0
-            ? h('p', { className: 'pb-drawer-empty' }, t('noHandling'))
+            ? emptyBlock(t('noHandling'))
             : [
                 ...waiting.map((item) => {
                   if (item.kind === 'session') {
@@ -2336,7 +3447,7 @@ button.pb-wb-item{cursor:pointer}
                           onClick: () => openSession(item.sessionId),
                         },
                         h('span', { className: 'pb-wb-title' }, item.space),
-                        h('span', { className: 'pb-wb-desc' }, item.text),
+                        h('span', { className: 'pb-wb-desc', title: item.text }, item.text),
                       ),
                       [
                         h(
@@ -2348,6 +3459,7 @@ button.pb-wb-item{cursor:pointer}
                     )
                   }
                   const expanded = expandedQuestions.has(item.key)
+                  const wait = waitOf(item.at)
                   return rowShell(
                     item.key,
                     t('typeDecision'),
@@ -2357,17 +3469,37 @@ button.pb-wb-item{cursor:pointer}
                       {
                         type: 'button',
                         className: 'pb-wb-content',
+                        'aria-expanded': expanded,
                         onClick: () => toggleSet(setExpandedQuestions, item.key),
                       },
                       h('span', { className: 'pb-wb-title' }, item.space),
-                      h('span', { className: 'pb-wb-desc' + (expanded ? ' is-expanded' : '') }, item.text),
+                      h('span', { className: 'pb-wb-desc' + (expanded ? ' is-expanded' : ''), title: item.text }, item.text),
                     ),
                     [
+                      item.sessionId
+                        ? h(
+                            'button',
+                            {
+                              type: 'button',
+                              className: 'pb-wb-text',
+                              onClick: () => openSession(item.sessionId),
+                            },
+                            t('openSession'),
+                          )
+                        : null,
+                      wait
+                        ? h(
+                            'span',
+                            { className: 'pb-wb-meta' + (wait.overdue ? ' is-overdue' : '') },
+                            wait.label,
+                          )
+                        : h('span', { className: 'pb-wb-meta' }, t('waitingAnswer')),
                       h(
                         'button',
                         {
                           type: 'button',
                           className: 'pb-wb-text',
+                          'aria-expanded': expanded,
                           onClick: () => toggleSet(setExpandedQuestions, item.key),
                         },
                         expanded ? t('collapse') : t('expand'),
@@ -2377,10 +3509,9 @@ button.pb-wb-item{cursor:pointer}
                         {
                           type: 'button',
                           className: 'pb-wb-text',
-                          disabled: hostState !== 'ready',
+                          disabled: !writesAllowed,
                           onClick: () => {
                             setReplyKey((current) => (current === item.key ? null : item.key))
-                            setReplyText('')
                             setReplyError(null)
                             setReplyNotice(null)
                           },
@@ -2396,8 +3527,8 @@ button.pb-wb-item{cursor:pointer}
                             rows: 3,
                             value: replyText,
                             placeholder: t('replyPlaceholder'),
-                            disabled: replyBusy || hostState !== 'ready',
-                            onChange: (event) => setReplyText(event.target.value),
+                            disabled: replyBusy || !writesAllowed,
+                            onChange: (event) => setDraftValue(replyDraftKey, event.target.value),
                           }),
                           h(
                             'div',
@@ -2407,7 +3538,7 @@ button.pb-wb-item{cursor:pointer}
                               {
                                 type: 'button',
                                 className: 'pb-wb-accept-btn',
-                                disabled: replyBusy || !replyText.trim() || hostState !== 'ready',
+                                disabled: replyBusy || !replyText.trim() || !writesAllowed,
                                 onClick: () => submitAnswer(item),
                               },
                               t('submit'),
@@ -2417,7 +3548,7 @@ button.pb-wb-item{cursor:pointer}
                       : null,
                   )
                 }),
-                ...pendingQuestions.map(({ key, question }) => {
+                ...visiblePending.map(({ key, question }) => {
                   const expanded = expandedQuestions.has(key)
                   const wait = waitOf(question.at)
                   return rowShell(
@@ -2434,7 +3565,7 @@ button.pb-wb-item{cursor:pointer}
                       },
                       h('span', { className: 'pb-wb-pending-text' },
                         h('span', { className: 'pb-wb-num' }, '#' + question.index),
-                        h('span', { className: 'pb-wb-desc' + (expanded ? ' is-expanded' : '') }, question.text),
+                        h('span', { className: 'pb-wb-desc' + (expanded ? ' is-expanded' : ''), title: question.text }, question.text),
                       ),
                     ),
                     [
@@ -2450,20 +3581,57 @@ button.pb-wb-item{cursor:pointer}
                         {
                           type: 'button',
                           className: 'pb-wb-text',
+                          'aria-expanded': expanded,
                           onClick: () => toggleSet(setExpandedQuestions, key),
                         },
                         expanded ? t('collapse') : t('expand'),
                       ),
                       h(
                         'button',
-                        { type: 'button', className: 'pb-wb-text', onClick: () => ignoreQuestion(question) },
-                        t('ignore'),
+                        {
+                          type: 'button',
+                          className: 'pb-wb-text',
+                          onClick: () => {
+                            if (!isConfirming('ignore-question', key)) {
+                              askConfirm('ignore-question', key)
+                              return
+                            }
+                            clearConfirm()
+                            ignoreQuestion(question)
+                          },
+                        },
+                        isConfirming('ignore-question', key) ? t('confirmIgnore') : t('ignore'),
                       ),
+                      isConfirming('ignore-question', key)
+                        ? h(
+                            'button',
+                            {
+                              type: 'button',
+                              className: 'pb-wb-text',
+                              onClick: clearConfirm,
+                            },
+                            t('cancel'),
+                          )
+                        : null,
                     ],
                   )
                 }),
+                pendingQuestions.length > DRAWER_PAGE_SIZE
+                  ? h(
+                      'button',
+                      {
+                        type: 'button',
+                        className: 'pb-wb-text',
+                        onClick: () => setPendingExpanded((value) => !value),
+                      },
+                      pendingExpanded
+                        ? t('collapse')
+                        : `${t('more')} ${pendingQuestions.length - DRAWER_PAGE_SIZE} ${t('items')}`,
+                    )
+                  : null,
                 ...reviewTasks.map(({ key, task, space }) => {
                   const open = acceptOpen.has(key)
+                  const confirmingAccept = isConfirming('accept', key)
                   const checks = (space.verifications ?? []).filter((record) => record.taskId === task.id)
                   const deliverables = checks.flatMap((record) => record.deliverables ?? []).map((item) => item.path)
                   const doneWhenText = (task.doneWhen && task.doneWhen.length ? task.doneWhen.join('；') : task.description) || '—'
@@ -2476,9 +3644,10 @@ button.pb-wb-item{cursor:pointer}
                       {
                         type: 'button',
                         className: 'pb-wb-content',
+                        'aria-expanded': open,
                         onClick: () => toggleSet(setAcceptOpen, key),
                       },
-                      h('span', { className: 'pb-wb-title' }, task.title),
+                      h('span', { className: 'pb-wb-title', title: task.title }, task.title),
                       h('span', { className: 'pb-wb-desc' + (open ? ' is-expanded' : '') }, doneWhenText),
                     ),
                     [
@@ -2487,21 +3656,40 @@ button.pb-wb-item{cursor:pointer}
                         {
                           type: 'button',
                           className: 'pb-wb-accept-btn',
-                          disabled: acceptBusy,
-                          onClick: () => submitAcceptance(task, 'accept'),
+                          disabled: acceptBusy || !writesAllowed,
+                          onClick: () => {
+                            if (!confirmingAccept) {
+                              askConfirm('accept', key)
+                              return
+                            }
+                            clearConfirm()
+                            submitAcceptance(task, 'accept')
+                          },
                         },
-                        t('acceptPass'),
+                        confirmingAccept ? t('confirmAccept') : t('acceptPass'),
                       ),
+                      confirmingAccept
+                        ? h(
+                            'button',
+                            {
+                              type: 'button',
+                              className: 'pb-wb-text',
+                              onClick: clearConfirm,
+                            },
+                            t('cancel'),
+                          )
+                        : null,
                       h(
                         'button',
                         {
                           type: 'button',
                           className: 'pb-wb-text',
-                          disabled: acceptBusy,
+                          disabled: acceptBusy || !writesAllowed,
                           onClick: () => {
                             setReworkKey(reworkKey === key ? null : key)
-                            setReworkText('')
                             setAcceptNotice(null)
+                            setAcceptError(null)
+                            setDraftFeedback(null)
                           },
                         },
                         t('requestRework'),
@@ -2548,8 +3736,8 @@ button.pb-wb-item{cursor:pointer}
                             rows: 2,
                             value: reworkText,
                             placeholder: t('reworkPlaceholder'),
-                            disabled: acceptBusy,
-                            onChange: (event) => setReworkText(event.target.value),
+                            disabled: acceptBusy || !writesAllowed,
+                            onChange: (event) => setDraftValue(reworkDraftKey, event.target.value),
                           }),
                           h(
                             'div',
@@ -2559,7 +3747,7 @@ button.pb-wb-item{cursor:pointer}
                               {
                                 type: 'button',
                                 className: 'pb-wb-accept-btn',
-                                disabled: acceptBusy || !reworkText.trim(),
+                                disabled: acceptBusy || !writesAllowed || !reworkText.trim(),
                                 onClick: () => submitAcceptance(task, 'rework'),
                               },
                               t('submitRework'),
@@ -2575,10 +3763,231 @@ button.pb-wb-item{cursor:pointer}
 ﻿        h(
           'section',
           { className: 'pb-drawer-section' },
+          h(
+            'h3',
+            null,
+            t('decisions'),
+            h('span', { className: 'pb-wb-count' }, String(decisionRows.length)),
+            decisionCandidates.length
+              ? h(
+                  'span',
+                  { className: 'pb-wb-count' },
+                  `${decisionCandidates.length} ${t('decisionCandidate')}`,
+                )
+              : null,
+          ),
+          data?.decisions?.length >= 100
+            ? h('p', { className: 'pb-drawer-hint' }, t('decisionsCapped'))
+            : null,
+          decisionNotice
+            ? h('p', { className: 'pb-drawer-success', role: 'status', 'aria-live': 'polite' }, decisionNotice)
+            : null,
+          decisionError
+            ? h('p', { className: 'pb-drawer-error', role: 'alert' }, decisionError)
+            : null,
+          decisionRows.length === 0
+            ? emptyBlock(t('noDecisions'))
+            : [
+                ...visibleDecisions.map((decision) => {
+                const isCandidate = decision.status === 'candidate'
+                const expanded = expandedDecision.has(decision.id)
+                const scopeType = decision.scope && typeof decision.scope === 'object' ? decision.scope.type : null
+                const scopeId = decision.scope && typeof decision.scope === 'object' ? decision.scope.id : null
+                const scopeName =
+                  scopeType === 'space'
+                    ? spaces.find((space) => space.id === scopeId)?.name || scopeId
+                    : scopeId
+                const scopeLabel =
+                  scopeType === 'global'
+                    ? t('scopeAll')
+                    : scopeType === 'space'
+                      ? scopeName
+                      : scopeType === 'project'
+                        ? scopeId
+                        : String(decision.scope ?? t('scopeAll'))
+                const source = [
+                  decision.sourceQuote ? `「${decision.sourceQuote}」` : null,
+                  decision.sourceMessageId
+                    ? `${t('sourceMessage')} ${shortRef(decision.sourceMessageId)}`
+                    : null,
+                  decision.evidenceRef
+                    ? `${t('sourceEvidence')} ${shortRef(decision.evidenceRef)}`
+                    : null,
+                  decision.supersedes?.length
+                    ? `${t('replaces')} ${decision.supersedes.map(shortRef).join('、')}`
+                    : null,
+                ].filter(Boolean)
+                return rowShell(
+                  `decision:${decision.id}`,
+                  isCandidate ? t('decisionCandidate') : t('decisionActive'),
+                  isCandidate ? 'is-decision' : 'is-accept',
+                  h(
+                    'button',
+                    {
+                      type: 'button',
+                      className: 'pb-wb-content',
+                      'aria-expanded': expanded,
+                      onClick: () => toggleSet(setExpandedDecision, decision.id),
+                    },
+                    h('span', { className: 'pb-wb-title', title: decision.text }, decision.text),
+                    h(
+                      'span',
+                      { className: 'pb-wb-desc' + (expanded ? ' is-expanded' : '') },
+                      `${scopeLabel}${decision.origin ? ` · ${originLabel(decision.origin, t)}` : ''}`,
+                    ),
+                  ),
+                  [
+                    isCandidate
+                      ? h(
+                          'button',
+                          {
+                            type: 'button',
+                            className: 'pb-wb-accept-btn',
+                            disabled: decisionBusy || !writesAllowed,
+                            onClick: () =>
+                              submitDecision('/decisions/confirm', { entryId: decision.id }, 'decisionConfirmed'),
+                          },
+                          t('confirmDecision'),
+                        )
+                      : null,
+                    isCandidate
+                      ? h(
+                          'button',
+                          {
+                            type: 'button',
+                            className: 'pb-wb-text',
+                            disabled: decisionBusy || !writesAllowed,
+                            onClick: () => {
+                              if (!isConfirming('ignore-decision', decision.id)) {
+                                askConfirm('ignore-decision', decision.id)
+                                return
+                              }
+                              clearConfirm()
+                              submitDecision(
+                                '/decisions/retire',
+                                { entryId: decision.id, reason: 'user-ignored' },
+                                'decisionIgnored',
+                              )
+                            },
+                          },
+                          isConfirming('ignore-decision', decision.id)
+                            ? t('confirmIgnore')
+                            : t('ignoreDecision'),
+                        )
+                      : h(
+                          'button',
+                          {
+                            type: 'button',
+                            className: 'pb-wb-text',
+                            disabled: decisionBusy || !writesAllowed,
+                            onClick: () => {
+                              setSupersedeKey(supersedeKey === decision.id ? null : decision.id)
+                              setDecisionError(null)
+                            },
+                          },
+                          t('supersedeDecision'),
+                        ),
+                    isCandidate && isConfirming('ignore-decision', decision.id)
+                      ? h(
+                          'button',
+                          {
+                            type: 'button',
+                            className: 'pb-wb-text',
+                            onClick: clearConfirm,
+                          },
+                          t('cancel'),
+                        )
+                      : null,
+                  ].filter(Boolean),
+                  h(
+                    'div',
+                    { className: 'pb-wb-accept-detail' },
+                    expanded
+                      ? h('p', { className: 'pb-wb-decision-full' }, decision.text)
+                      : null,
+                    expanded
+                      ? h(
+                          'p',
+                          null,
+                          h('b', null, t('decisionSource') + '：'),
+                          source.length ? source.join(' · ') : decision.rationale || '—',
+                        )
+                      : null,
+                    supersedeKey === decision.id
+                      ? h(
+                          'div',
+                          { className: 'pb-wb-rework' },
+                          h('textarea', {
+                            rows: 2,
+                            value: supersedeText,
+                            placeholder: t('supersedePlaceholder'),
+                            disabled: decisionBusy || !writesAllowed,
+                            onChange: (event) => setDraftValue(supersedeDraftKey, event.target.value),
+                          }),
+                          h(
+                            'div',
+                            { className: 'pb-wb-rework-actions' },
+                            h(
+                              'button',
+                              {
+                                type: 'button',
+                                className: 'pb-wb-accept-btn',
+                                disabled: decisionBusy || !writesAllowed || !supersedeText.trim(),
+                                onClick: () =>
+                                  submitDecision(
+                                    '/decisions/supersede',
+                                    {
+                                      entryId: decision.id,
+                                      text: supersedeText.trim(),
+                                      reason: t('supersedeReason'),
+                                    },
+                                    'decisionSuperseded',
+                                  ),
+                              },
+                              t('supersedeDecision'),
+                            ),
+                          ),
+                        )
+                      : null,
+                  ),
+                )
+              }),
+                orderedDecisions.length > DRAWER_PAGE_SIZE
+                  ? h(
+                      'button',
+                      {
+                        type: 'button',
+                        className: 'pb-wb-text',
+                        onClick: () => setDecisionsExpanded((value) => !value),
+                      },
+                      decisionsExpanded
+                        ? t('collapse')
+                        : `${t('more')} ${orderedDecisions.length - DRAWER_PAGE_SIZE} ${t('items')}`,
+                    )
+                  : null,
+              ],
+        ),
+
+        h(
+          'section',
+          { className: 'pb-drawer-section' },
           sectionHead(t('todos'), todos.length),
+          draftFeedback?.where === 'todos'
+            ? h(
+                'p',
+                {
+                  className:
+                    draftFeedback.tone === 'error' ? 'pb-drawer-error' : 'pb-drawer-success',
+                  role: draftFeedback.tone === 'error' ? 'alert' : 'status',
+                  'aria-live': draftFeedback.tone === 'error' ? 'assertive' : 'polite',
+                },
+                draftFeedback.text,
+              )
+            : null,
           todos.length === 0
-            ? h('p', { className: 'pb-drawer-empty' }, t('nothingTodos'))
-            : todos.map((todo) =>
+            ? emptyBlock(t('nothingTodos'))
+            : [
+                ...visibleTodos.map((todo) =>
                 rowShell(
                   todo.key,
                   null,
@@ -2594,11 +4003,9 @@ button.pb-wb-item{cursor:pointer}
                       {
                         type: 'button',
                         className: 'pb-wb-text',
-                        disabled: !pairsSessionId || typeof props.insertDraft !== 'function',
+                        disabled: !currentSessionId || typeof props.insertDraft !== 'function',
                         onClick: () => {
-                          if (pairsSessionId && typeof props.insertDraft === 'function') {
-                            props.insertDraft(pairsSessionId, todo.title)
-                          }
+                          insertDraftIntoCurrentSession(todo.title, 'todos')
                         },
                       },
                       t('startTodo'),
@@ -2606,8 +4013,21 @@ button.pb-wb-item{cursor:pointer}
                   ],
                 ),
               ),
+                todos.length > DRAWER_PAGE_SIZE
+                  ? h(
+                      'button',
+                      {
+                        type: 'button',
+                        className: 'pb-wb-text',
+                        onClick: () => setTodosExpanded((value) => !value),
+                      },
+                      todosExpanded
+                        ? t('collapse')
+                        : `${t('more')} ${todos.length - DRAWER_PAGE_SIZE} ${t('items')}`,
+                    )
+                  : null,
+              ],
         ),
-
 
         settingsModal,
       )
@@ -3275,7 +4695,8 @@ button.pb-wb-item{cursor:pointer}
         'layout',
         'sessions',
         'remote',
-        'remote.agentPresets',
+        'remote:agentPresets',
+        'uiSession:sessionStatus',
         'uiConversation',
         'sidebarRightTabs',
         'sidebarRight',
@@ -3283,6 +4704,25 @@ button.pb-wb-item{cursor:pointer}
         'workspaces',
       ],
       statusTabIds: STATUS_TAB_IDS,
+      /** Read-only helpers used by the Node regression tests. */
+      testing: {
+        deriveDataState,
+        resolveHostStatus,
+        classifyHostFailure,
+        isWriteRouteMissing,
+        nextHostRetryDelay,
+        requestErrorMessage,
+        humanizeError,
+        originLabel,
+        readContextPercent,
+        contextPercentLabel,
+        fetchWithTimeout,
+        runWithBusy,
+        HOST_RETRY_DELAYS,
+        REQUEST_TIMEOUT_CODE,
+        MIN_HOST_API,
+        REQUIRED_HOST_CAPABILITIES,
+      },
       apply(ctx) {
         ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'personal-bot: dictionaries')
         if (ctx.uiConversation?.events?.register) {
@@ -3290,21 +4730,46 @@ button.pb-wb-item{cursor:pointer}
             () => ctx.uiConversation.events.register(INTERNAL_NOTIFICATION_DEFINITION),
             'personal-bot: hidden cross-session receipts',
           )
+          ctx.effect(
+            () => ctx.uiConversation.events.register(STATE_PACK_DEFINITION),
+            'personal-bot: hidden state packs',
+          )
         }
         const t = ctx.locale.bind(NS)
         translate = t
 
-        try {
-          if (typeof localStorage !== 'undefined') {
-            const widthKey = 'personal-bot.drawer-width-initialized'
-            if (!localStorage.getItem(widthKey)) {
-              ctx.layout?.panels?.setRightbar?.(300)
-              localStorage.setItem(widthKey, '300')
-            }
+        /**
+         * Re-apply the responsive drawer width. DSH keeps a per-pixel rightbar
+         * preference and falls back to 45% of the frame when none exists, so
+         * the width has to be written on every load (the old one-shot
+         * localStorage guard let later loads reopen at 45vw). It is also
+         * refreshed before an open when the viewport changed, while a width
+         * the user dragged at the same size survives a close/reopen.
+         */
+        let statusDrawerViewport = null
+        const syncStatusDrawerWidth = (force = false) => {
+          const viewport =
+            typeof window !== 'undefined' ? Number(window.innerWidth) : 0
+          if (!Number.isFinite(viewport) || viewport <= 0) return null
+          if (!force && viewport === statusDrawerViewport) return null
+          const width = resolveStatusDrawerWidth(viewport)
+          if (width === null) {
+            statusDrawerViewport = viewport
+            return null
           }
-        } catch {
-          /* the layout frame may not expose its private action set */
+          try {
+            const setRightbar = ctx.layout?.panels?.setRightbar
+            if (typeof setRightbar !== 'function') return null
+            setRightbar(width)
+          } catch {
+            /* the layout frame may not expose its private action set */
+            return null
+          }
+          statusDrawerViewport = viewport
+          return width
         }
+
+        syncStatusDrawerWidth(true)
 
         const readWorkspaces = () => {
           try {
@@ -3358,6 +4823,7 @@ button.pb-wb-item{cursor:pointer}
                 section: t('projectSection'),
                 value: JSON.stringify({
                   kind: 'project',
+                  workspaceId: workspace.workspaceId,
                   path: workspace.path,
                   title: workspace.title ?? tail,
                 }),
@@ -3427,7 +4893,11 @@ button.pb-wb-item{cursor:pointer}
           try {
             created = await workspaces.create({ path: data.path })
           } catch (error) {
-            const existing = workspaces.list?.getSnapshot?.()?.items?.find((item) => item.path === data.path)
+            const existing = workspaces.list
+              ?.getSnapshot?.()
+              ?.items?.find(
+                (item) => item.workspaceId === data.workspaceId || item.path === data.path,
+              )
             if (!existing) throw error
             created = existing
           }
@@ -3513,19 +4983,35 @@ button.pb-wb-item{cursor:pointer}
 
         /** Insert a welcome example into the composer draft without sending it. */
         insertDraftAction = (sessionId, text) => {
+          if (!sessionId) return { ok: false, reason: 'no-session' }
           try {
-            const scope = ctx.sessions?.scope?.(sessionId)
-            const conversation = scope?.get?.('conversation')
-            const input = conversation?.input
-            if (input && typeof input.setDraft === 'function') {
-              input.setDraft(text)
-              if (typeof input.focus === 'function') input.focus()
-              return true
+            const actx = ctx.sessions?.scope?.(sessionId)
+            if (!actx) return { ok: false, reason: 'no-session' }
+            const conversation = actx.get?.('conversation')
+            const input = conversation?.input?.for?.(actx)
+            if (!input || typeof input.setDraft !== 'function') {
+              console.warn('personal-bot: composer input facade unavailable', {
+                sessionId,
+                hasConversation: Boolean(conversation),
+                hasResolver: Boolean(conversation?.input),
+                hasFor: typeof conversation?.input?.for === 'function',
+                hasSetDraft: typeof input?.setDraft === 'function',
+              })
+              return { ok: false, reason: 'no-input' }
             }
+            input.setDraft(text)
+            if (typeof input.focus === 'function') {
+              try {
+                input.focus()
+              } catch {
+                /* focusing must not turn a successful draft into a failure */
+              }
+            }
+            return { ok: true }
           } catch (error) {
-            console.warn('personal-bot: could not insert the example into the composer', error)
+            console.warn('personal-bot: could not insert the draft into the composer', error)
+            return { ok: false, reason: 'failed' }
           }
-          return false
         }
 
         /**
@@ -3593,16 +5079,23 @@ button.pb-wb-item{cursor:pointer}
 
         openSessionAction = (sessionId) => {
           try {
-            if (ctx.uiWorkspace) ctx.uiWorkspace.openSession(sessionId)
+            if (!ctx.uiWorkspace) return false
+            ctx.uiWorkspace.openSession(sessionId)
+            return true
           } catch (error) {
             console.error('personal-bot: open session failed', error)
+            return false
           }
         }
 
         const showStatusDrawerAction = () => {
           try {
+            syncStatusDrawerWidth()
             ctx.sidebarRight?.openTab(STATUS_DRAWER_KIND)
-            if (typeof window !== 'undefined' && window.innerWidth < 900) {
+            if (
+              typeof window !== 'undefined' &&
+              window.innerWidth < STATUS_DRAWER_FULLSCREEN_BREAKPOINT
+            ) {
               ctx.layout?.openRightbar?.(false, true)
             }
           } catch (error) {
@@ -3613,15 +5106,18 @@ button.pb-wb-item{cursor:pointer}
         const toggleStatusDrawerAction = () => {
           try {
             const right = ctx.sidebarRight
-            if (!right) return
+            if (!right) return false
             const active = right.active()
             if (right.isExpanded() && active?.kind === STATUS_DRAWER_KIND) {
               right.hide(active.id)
             } else {
+              syncStatusDrawerWidth()
               right.openTab(STATUS_DRAWER_KIND)
             }
+            return true
           } catch (error) {
             console.error('personal-bot: toggle status drawer failed', error)
+            return false
           }
         }
 

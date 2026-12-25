@@ -15,33 +15,45 @@ import { auditQuestionCoverage, findQuestionLikeSentences } from './lib/hitl.js'
 import { formatAttempts, isUnhelpfulAnswer, rankCandidates } from './lib/routing.js'
 import {
   BRIEF_SECTIONS,
+  LEDGER_ACTIVE_LIMIT,
   LEDGER_KINDS,
   LEDGER_STATUSES,
   MemoryStore,
   TASK_STATUSES,
   VERDICTS,
+  appendLedgerEntry,
   createLedgerEntry,
   createSpace,
   createVerification,
   dataRoot,
+  findActiveDuplicate,
   formatLedgerEntry,
   formatSpaceDetail,
   formatSpaceSummary,
   isExpired,
   newId,
+  normalizeScope,
   nowIso,
+  renderSpaceViews,
   requireLedgerEntry,
   requireSpace,
+  scopeKeyOf,
+  syncBriefSectionToLedger,
   today,
   verdictLabel,
 } from './lib/store.js'
+import { buildContextTools } from './lib/context-tools.js'
+import { resolveContextService } from './lib/context-service.js'
+import { resolveDecisionScope, resolveSupersedeTargets } from './lib/decisions.js'
+import { runReconcile } from './lib/reconcile.js'
 import { waitForSessionEnd } from './lib/notifications.js'
+import { workspaceDirectory, workspaceIdOf } from './lib/workspace-compat.js'
 
 export const name = 'personal-bot-tools'
 export const inject = ['tools']
 
 /** Keep in sync with package.json; asserted by the test suite. */
-export const VERSION = '0.1.1'
+export const VERSION = '0.2.0'
 
 const releasePlans = new Map()
 
@@ -205,8 +217,38 @@ const OUTPUT = {
 /* ------------------------------------------------------------------ */
 
 function createTools(store, ctx) {
+  /**
+   * Resolve the canonical service on every call: the injector plugin may load
+   * after this tool plugin and publish a new instance, so caching the first
+   * fallback would split the focus map and the tool budget.
+   */
+  const resolveBudget = () => resolveContextService(ctx, store, {})
+  const budget = {
+    get: resolveBudget,
+    beforeTool: (...args) => resolveBudget().beforeTool(...args),
+    afterTool: (...args) => resolveBudget().afterTool(...args),
+    setFocus: (...args) => resolveBudget().setFocus(...args),
+    getFocus: (...args) => resolveBudget().getFocus(...args),
+    status: (...args) => resolveBudget().status(...args),
+    logEvent: (...args) => resolveBudget().logEvent(...args),
+    readLastEvent: (...args) => resolveBudget().readLastEvent(...args),
+    get config() {
+      return resolveBudget().config
+    },
+    get compactionCount() {
+      return resolveBudget().compactionCount
+    },
+    get injectionFailures() {
+      return resolveBudget().injectionFailures
+    },
+  }
   /** Sync every space's hand-edited mirror before a read. */
   const sortByUpdated = (a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt))
+
+  const noteFocus = (exec, spaceId) => {
+    const sessionId = exec?.agent?.session?.id ?? exec?.agent?.id
+    if (sessionId && spaceId) budget.setFocus(sessionId, spaceId)
+  }
 
   const tools = []
   const add = (definition) =>
@@ -215,7 +257,12 @@ function createTools(store, ctx) {
       description: definition.description,
       parameters: definition.parameters,
       output: OUTPUT,
-      execute: async (args, exec) => definition.run(args ?? {}, exec),
+      execute: async (args, exec) => {
+        const gate = budget.beforeTool(exec, definition.name, ctx)
+        if (!gate.allowed) return gate.result
+        const value = await definition.run(args ?? {}, exec)
+        return budget.afterTool(exec, value, ctx)
+      },
     })
 
   const dispatchToSession = async ({ sessionId, text, mode = 'queue', timeoutMinutes = 15, exec, silent = false }) => {
@@ -279,7 +326,7 @@ function createTools(store, ctx) {
     let base = input
     if (registry?.list) {
       const matches = resolveProject(registry, input)
-      if (matches.length > 0) base = matches[0].path
+      if (matches.length > 0) base = workspaceDirectory(registry, matches[0]) ?? base
     }
     const direct = join(base, 'package.json')
     if (existsSync(direct)) {
@@ -315,19 +362,22 @@ function createTools(store, ctx) {
   const resolveProject = (registry, input) => {
     const needle = normalizeProject(input)
     const workspaces = registry.list()
+    const directoryOf = (workspace) => normalizeProject(workspaceDirectory(registry, workspace))
     const exact = workspaces.find(
-      (workspace) => normalizeProject(workspace.path) === needle || normalizeProject(workspace.title) === needle,
+      (workspace) => directoryOf(workspace) === needle || normalizeProject(workspace.title) === needle,
     )
     if (exact) return [exact]
     return workspaces.filter(
       (workspace) =>
-        normalizeProject(workspace.path).endsWith(`/${needle}`) ||
-        normalizeProject(workspace.path).includes(needle) ||
+        directoryOf(workspace).endsWith(`/${needle}`) ||
+        directoryOf(workspace).includes(needle) ||
         normalizeProject(workspace.title).includes(needle),
     )
   }
 
   const listProjectCandidates = async (workspace, question, exclude, originSessionId) => {
+    const registry = ctx.get?.('workspaceRegistry')
+    const projectPath = workspaceDirectory(registry, workspace) ?? ''
     const query = ctx.get?.('sessionQuery')
     let records = []
     try {
@@ -335,7 +385,6 @@ function createTools(store, ctx) {
     } catch {
       records = []
     }
-    const recordById = new Map(records.map((record) => [record.header.id, record]))
     const headerById = new Map(records.map((record) => [record.header.id, record.header]))
     const ids = [...(workspace.sessionIds ?? [])].filter(
       (id) => id !== originSessionId && !exclude.has(id),
@@ -353,29 +402,38 @@ function createTools(store, ctx) {
     )
     const liveIds = new Set((ctx.get?.('agents')?.list?.() ?? []).map((agent) => agent.id))
     const recentById = new Map()
+    const lastActivityById = new Map()
     for (const id of ids.slice(0, 20)) {
       try {
         const surface = query?.readSurface ? await query.readSurface(id) : undefined
         const events = Array.isArray(surface?.events) ? surface.events.slice(-12) : []
         recentById.set(id, JSON.stringify(events).slice(0, 12_000))
+        let lastActivity = 0
+        for (const event of Array.isArray(surface?.events) ? surface.events : []) {
+          const time = Number(event?.time)
+          if (Number.isFinite(time) && time > lastActivity) lastActivity = time
+        }
+        lastActivityById.set(id, lastActivity)
       } catch {
         recentById.set(id, '')
+        lastActivityById.set(id, 0)
       }
     }
     const candidates = ids
       .map((id) => {
         const header = headerById.get(id)
-        const record = recordById.get(id)
         if (header?.origin === 'subagent') return undefined
-        const updatedAt =
-          Number(record?.updatedAt ?? header?.updatedAt ?? header?.createdAt ?? 0) || 0
+        const updatedAt = Math.max(
+          Number(header?.createdAt ?? 0) || 0,
+          lastActivityById.get(id) ?? 0,
+        )
         return {
           id,
           title: titleById.get(id) ?? header?.cwd ?? id,
           preset: header?.agentPreset ?? '',
           running: liveIds.has(id),
           updatedAt,
-          path: workspace.path,
+          path: projectPath,
           recentText: recentById.get(id) ?? '',
         }
       })
@@ -398,17 +456,24 @@ function createTools(store, ctx) {
       },
       ['name', 'goal'],
     ),
-    run: async (args) => {
+    run: async (args, exec) => {
       const spaceName = readText(args.name, 'name', { required: true, max: 120 })
       const goal = readText(args.goal, 'goal', { required: true, max: 2000 })
       const projects = readTextList(args.projects, 'projects', { maxItems: 10, itemMax: 500 }) ?? []
       const conventions = readTextList(args.conventions, 'conventions', { maxItems: 30, itemMax: 300 }) ?? []
       const space = await store.mutate(async (state) => {
-        const created = createSpace(spaceName, goal, { projects, conventions })
+        const created = createSpace(spaceName, goal, { projects, conventions: [] })
         state.spaces[created.id] = created
+        if (state.version >= 2 && conventions.length) {
+          // Conventions are ledger constraints; the brief is only their view.
+          syncBriefSectionToLedger(state, created, 'conventions', conventions, { origin: 'user' })
+        } else {
+          created.brief.conventions = conventions
+        }
         await store.writeBrief(created)
         return created
       })
+      noteFocus(exec, space.id)
       return {
         text: `已建立事项「${space.name}」（${space.id}），修订 ${space.revision}。\n\n${formatSpaceDetail(space)}`,
         spaceId: space.id,
@@ -430,7 +495,7 @@ function createTools(store, ctx) {
       const limit = readInteger(args.limit, 'limit', { min: 1, max: 50 }) ?? 20
       const spaces = await store.mutate(async (state) => {
         const all = Object.values(state.spaces).filter((space) => includeArchived || space.status === 'active')
-        for (const space of all) await store.syncSpaceEdits(space)
+        for (const space of all) await store.syncSpaceEdits(space, state)
         return all.sort(sortByUpdated).slice(0, limit)
       })
       const text = spaces.length
@@ -448,18 +513,39 @@ function createTools(store, ctx) {
       {
         spaceId: string('事项 ID，如 sp_1a2b3c4d5e'),
         taskLimit: integer('最多显示多少条任务，1–200，默认 20；看旧任务时调大'),
+        sections: arrayOf(
+          string('要读取的节', {
+            enum: ['progress', 'suggestions', 'conventions', 'decisions', 'log', 'openQuestions', 'nextSteps', 'tasks', 'verifications'],
+          }),
+          '只返回这些节；省略返回完整七节 + 任务 + 核对',
+        ),
+        sinceRevision: integer('若事项修订仍等于该值，返回“无变化”'),
+        verificationLimit: integer('最多显示多少条核对，1–20，默认 6'),
       },
       ['spaceId'],
     ),
-    run: async (args) => {
+    run: async (args, exec) => {
       const spaceId = readText(args.spaceId, 'spaceId', { required: true, max: 100 })
       const taskLimit = readInteger(args.taskLimit, 'taskLimit', { min: 1, max: 200 }) ?? 20
+      const sinceRevision = readInteger(args.sinceRevision, 'sinceRevision', { min: 0 })
+      const verificationLimit = readInteger(args.verificationLimit, 'verificationLimit', { min: 1, max: 20 }) ?? 6
       const space = await store.mutate(async (state) => {
         const found = requireSpace(state, spaceId)
-        await store.syncSpaceEdits(found)
+        await store.syncSpaceEdits(found, state)
         return found
       })
-      return { text: formatSpaceDetail(space, { taskLimit }), revision: space.revision }
+      noteFocus(exec, space.id)
+      if (Number.isInteger(sinceRevision) && space.revision === sinceRevision) {
+        return { text: `无变化（修订 ${space.revision}）`, unchanged: true, revision: space.revision }
+      }
+      return {
+        text: formatSpaceDetail(space, {
+          taskLimit,
+          verificationLimit,
+          ...(Array.isArray(args.sections) && args.sections.length ? { sections: args.sections } : {}),
+        }),
+        revision: space.revision,
+      }
     },
   })
 
@@ -523,7 +609,7 @@ function createTools(store, ctx) {
       },
       ['spaceId', 'revision'],
     ),
-    run: async (args) => {
+    run: async (args, exec) => {
       const spaceId = readText(args.spaceId, 'spaceId', { required: true, max: 100 })
       const revision = readInteger(args.revision, 'revision', { required: true, min: 0 })
       const name = readText(args.name, 'name', { max: 120 })
@@ -558,15 +644,36 @@ function createTools(store, ctx) {
 
       const outcome = await store.mutate(async (state) => {
         const space = requireSpace(state, spaceId)
-        await store.syncSpaceEdits(space)
+        await store.syncSpaceEdits(space, state)
         if (space.revision !== revision) return { conflict: true, space }
         if (name !== undefined) space.name = name
         if (goal !== undefined) space.goal = goal
         if (projects !== undefined) space.projects = projects
         if (progress !== undefined) space.brief.progress = progress
         if (suggestions !== undefined) space.brief.suggestions = suggestions
-        if (conventions !== undefined) space.brief.conventions = conventions
-        if (decisions !== undefined) space.brief.decisions = decisions
+        let synced = null
+        if (state.version >= 2) {
+          const nextDecisions = decisions !== undefined ? decisions : null
+          const nextConventions = conventions !== undefined ? conventions : null
+          const decisionSync = nextDecisions
+            ? syncBriefSectionToLedger(state, space, 'decisions', nextDecisions, { origin: 'user-edit' })
+            : null
+          const conventionSync = nextConventions
+            ? syncBriefSectionToLedger(state, space, 'conventions', nextConventions, { origin: 'user-edit' })
+            : null
+          if (decisionSync || conventionSync) {
+            const view = renderSpaceViews(state, space)
+            synced = {
+              decisions: view.decisions,
+              conventions: view.conventions,
+              added: (decisionSync?.added ?? 0) + (conventionSync?.added ?? 0),
+              removed: (decisionSync?.removed ?? 0) + (conventionSync?.removed ?? 0),
+            }
+          }
+        } else {
+          if (conventions !== undefined) space.brief.conventions = conventions
+          if (decisions !== undefined) space.brief.decisions = decisions
+        }
         if (log !== undefined) space.brief.log = log
         if (openQuestions !== undefined) space.brief.openQuestions = openQuestions
         if (nextSteps !== undefined) space.brief.nextSteps = nextSteps
@@ -574,10 +681,12 @@ function createTools(store, ctx) {
         if (status !== undefined) space.status = status
         space.revision += 1
         space.updatedAt = nowIso()
+        renderSpaceViews(state, space)
         await store.writeBrief(space)
-        return { conflict: false, space }
+        return { conflict: false, space, synced }
       })
 
+      noteFocus(exec, outcome.space.id)
       if (outcome.conflict) {
         return {
           text: `版本冲突：简报当前修订 ${outcome.space.revision}，你提交的是 ${revision}。简报可能被用户手工改过或由另一个会话更新。请以下面最新版为准合并改动，再带 revision=${outcome.space.revision} 重写。\n\n${formatSpaceDetail(outcome.space)}`,
@@ -586,9 +695,10 @@ function createTools(store, ctx) {
         }
       }
       return {
-        text: `已更新事项「${outcome.space.name}」，修订 ${revision} → ${outcome.space.revision}。`,
+        text: `已更新事项「${outcome.space.name}」，修订 ${revision} → ${outcome.space.revision}。${outcome.synced ? ` 决定/约定已同步到账本（新增 ${outcome.synced.added}，关闭 ${outcome.synced.removed}）。` : ''}`,
         revision: outcome.space.revision,
         conflict: false,
+        ...(outcome.synced ? { synced: outcome.synced } : {}),
       }
     },
   })
@@ -757,7 +867,8 @@ function createTools(store, ctx) {
         sourceConversation: string('该原话所在的会话 ID'),
         sourceMessageId: string('该原话所在的消息 ID（可得时填）'),
         evidenceRef: string('证据：对应消息 ID 或核对记录 ID（correction/constraint 必填）'),
-        replaces: string('被否定的旧做法（correction 必填）'),
+        replaces: string('被否定的旧做法（旧字段，兼容保留）'),
+        supersedes: arrayOf(string('被取代的条目 ID'), '被本条取代的账本条目 ID'),
         scope: string('适用范围：事项 ID、项目路径或 all'),
         expiresAt: string('过期时间 YYYY-MM-DD 或 ISO（限时约束）'),
         note: string('备注；open_question 可记问了什么'),
@@ -802,12 +913,23 @@ function createTools(store, ctx) {
           '未在原文中找到该引用：sourceQuote 必须逐字出现在对应会话的用户消息里（大小写、标点、空格敏感，只去掉首尾空白）。请引用原文片段，不要改写。',
         )
       }
-      const entry = await store.mutate(async (state) => {
-        const live = state.ledger.filter((item) => item.status === 'active').length
-        if (live >= 120) {
-          throw new Error(
-            '账本已有 120 条现行条目，达到硬上限。请先合并或关闭旧条目（personal_bot_ledger_update / personal_bot_ledger_close），不要静默丢弃或继续追加。',
-          )
+      const supersedes = readTextList(args.supersedes, 'supersedes', { maxItems: 20, itemMax: 100 }) ?? []
+      const snapshot = await store.read()
+      let normalizedScope
+      if (scope === undefined || scope === null || scope === '') {
+        normalizedScope = undefined
+      } else if (snapshot.spaces?.[scope]) {
+        // Baseline accepted a bare space id; keep that call site working.
+        normalizedScope = { type: 'space', id: scope }
+      } else {
+        normalizedScope = await resolveDecisionScope(snapshot, scope, { allowLabel: true })
+      }
+      const outcome = await store.mutate(async (state) => {
+        const duplicate = findActiveDuplicate(state, { kind, scope: normalizedScope, text })
+        if (duplicate) return { entry: duplicate, duplicate: true, superseded: [], ledgerRevision: state.ledgerRevision }
+        const targets = supersedes.length ? resolveSupersedeTargets(state, supersedes) : []
+        if (kind === 'correction' && targets.length === 0 && !replaces) {
+          throw new Error('correction（纠正）必须 supersedes 一个现有条目，或填 replaces 记录被否定的旧做法。')
         }
         if (kind === 'correction' || kind === 'constraint') {
           const fromMessage = messages.some((message) => message.id === evidenceRef)
@@ -828,15 +950,37 @@ function createTools(store, ctx) {
           sourceMessageId,
           evidenceRef,
           replaces,
-          scope,
+          scope: normalizedScope,
           expiresAt,
           note,
           askedCount,
+          origin: 'user',
+          supersedes: targets.map((target) => target.id),
         })
-        state.ledger.push(created)
-        return created
+        const appended = appendLedgerEntry(state, created)
+        if (appended.duplicate) {
+          return { entry: appended.entry, duplicate: true, superseded: [], ledgerRevision: state.ledgerRevision }
+        }
+        for (const target of targets) {
+          target.status = 'superseded'
+          target.supersededBy = created.id
+          target.updatedAt = nowIso()
+          target.revision = (Number.isInteger(target.revision) ? target.revision : 1) + 1
+        }
+        renderSpaceViews(state, created.scope?.type === 'space' ? state.spaces[created.scope.id] : undefined)
+        return {
+          entry: appended.entry,
+          duplicate: false,
+          superseded: targets.map((target) => target.id),
+          ledgerRevision: state.ledgerRevision,
+        }
       })
-      return { text: `已记入账本：\n${formatLedgerEntry(entry)}`, entryId: entry.id }
+      return {
+        text: `已记入账本：\n${formatLedgerEntry(outcome.entry)}`,
+        entryId: outcome.entry.id,
+        superseded: outcome.superseded,
+        ledgerRevision: outcome.ledgerRevision,
+      }
     },
   })
 
@@ -845,8 +989,11 @@ function createTools(store, ctx) {
     description:
       '查看账本。默认只列现行（active）条目；待答问题、约束、纠正按更新排序。上下文压缩后、数小时空档后、或开始新一轮前先读账本。',
     parameters: json({
-      kind: string('只看某一类', { enum: ['correction', 'constraint', 'open_question', 'context_gap'] }),
+      kind: string('只看某一类', { enum: LEDGER_KINDS }),
       status: string('只看某一状态', { enum: LEDGER_STATUSES }),
+      scope: string('只看某个范围：all / space:<id> / project:<path>'),
+      sinceRevision: integer('若账本修订仍等于该值，返回“无变化”'),
+      includeCandidates: boolean('是否包含待确认候选，默认 false'),
       includeClosed: boolean('是否包含 7 天内关闭的条目，默认 false'),
       includeExpired: boolean('是否包含已过期的约束，默认 false'),
       limit: integer('最多返回几条，1–100，默认 40'),
@@ -855,13 +1002,25 @@ function createTools(store, ctx) {
       const kind = readKind(args.kind, 'kind', LEDGER_KINDS)
       const status = readKind(args.status, 'status', LEDGER_STATUSES)
       const includeClosed = readBoolean(args.includeClosed, 'includeClosed') ?? false
+      const includeCandidates = readBoolean(args.includeCandidates, 'includeCandidates') ?? false
       const includeExpired = readBoolean(args.includeExpired, 'includeExpired') ?? false
       const limit = readInteger(args.limit, 'limit', { min: 1, max: 100 }) ?? 40
+      const sinceRevision = readInteger(args.sinceRevision, 'sinceRevision', { min: 0 })
       const state = await store.read()
+      if (Number.isInteger(sinceRevision) && Number.isInteger(state.ledgerRevision) && state.ledgerRevision === sinceRevision) {
+        return { text: `无变化（修订 ${state.ledgerRevision}）`, unchanged: true, ledgerRevision: state.ledgerRevision }
+      }
+      const scopeFilter = args.scope ? scopeKeyOf(args.scope) : null
       const sevenDaysAgo = Date.now() - 7 * 24 * 60 * 60 * 1000
       const ledger = state.ledger
         .filter((entry) => (kind ? entry.kind === kind : true))
-        .filter((entry) => (status ? entry.status === status : includeClosed || entry.status === 'active'))
+        .filter((entry) => (scopeFilter ? scopeKeyOf(entry.scope) === scopeFilter : true))
+        .filter((entry) => {
+          if (status) return entry.status === status
+          if (entry.status === 'active') return true
+          if (entry.status === 'candidate') return includeCandidates
+          return includeClosed
+        })
         .filter((entry) => includeExpired || entry.kind !== 'constraint' || !isExpired(entry))
         .filter((entry) => {
           if (entry.status === 'active' || status) return true
@@ -898,6 +1057,8 @@ function createTools(store, ctx) {
         note: string('备注'),
         askedCount: integer('open_question 已追问次数'),
         expiresAt: string('过期时间 YYYY-MM-DD 或 ISO'),
+        rationale: string('理由（可原地修改，≤500 字）'),
+        evidenceRef: string('证据引用（可原地修改）'),
         status: string('active 或 shelved', { enum: ['active', 'shelved'] }),
       },
       ['entryId'],
@@ -905,13 +1066,18 @@ function createTools(store, ctx) {
     run: async (args) => {
       const entryId = readText(args.entryId, 'entryId', { required: true, max: 100 })
       const text = readText(args.text, 'text', { max: 4000 })
+      if (text !== undefined && text.length > 200) {
+        throw new Error('LEDGER_TEXT_INVALID: 账本正文不能超过 200 字；长说明请写在 note 或 rationale。')
+      }
       const replaces = readText(args.replaces, 'replaces', { max: 2000 })
       const scope = readText(args.scope, 'scope', { max: 500 })
       const note = readText(args.note, 'note', { max: 2000 })
+      const rationale = readText(args.rationale, 'rationale', { max: 500 })
+      const evidenceRef = readText(args.evidenceRef, 'evidenceRef', { max: 200 })
       const askedCount = readInteger(args.askedCount, 'askedCount', { min: 0, max: 99 })
       const expiresAt = readTimestamp(args.expiresAt, 'expiresAt')
       const status = readKind(args.status, 'status', ['active', 'shelved'])
-      const entry = await store.mutate(async (state) => {
+      const outcome = await store.mutate(async (state) => {
         const found = requireLedgerEntry(state, entryId)
         const nextReplaces = replaces !== undefined ? replaces : found.replaces
         const nextExpires = expiresAt !== undefined ? expiresAt : found.expiresAt
@@ -921,17 +1087,53 @@ function createTools(store, ctx) {
         if (nextExpires !== undefined && nextExpires !== '' && found.kind !== 'constraint') {
           throw new Error('expiresAt 只用于 constraint（限时约束）。')
         }
-        if (text !== undefined) found.text = text
+        if (text !== undefined && state.version >= 2 && text !== found.text) {
+          // Text is immutable: a wording change is a new fact plus supersede.
+          const created = createLedgerEntry({
+            kind: found.kind,
+            text,
+            rationale: rationale ?? found.rationale,
+            alternatives: found.alternatives,
+            scope: found.scope,
+            status: status ?? found.status,
+            origin: 'user-edit',
+            sourceConversation: found.sourceConversation,
+            sourceMessageId: found.sourceMessageId,
+            sourceQuote: found.sourceQuote,
+            evidenceRef: evidenceRef ?? found.evidenceRef,
+            evidenceNote: found.evidenceNote,
+            replaces: nextReplaces,
+            expiresAt: nextExpires,
+            note: note ?? found.note,
+            askedCount: askedCount ?? found.askedCount,
+            supersedes: [found.id],
+          })
+          const appended = appendLedgerEntry(state, created)
+          found.status = 'superseded'
+          found.supersededBy = created.id
+          found.updatedAt = nowIso()
+          found.revision = (Number.isInteger(found.revision) ? found.revision : 1) + 1
+          renderSpaceViews(state, created.scope?.type === 'space' ? state.spaces[created.scope.id] : undefined)
+          return { entry: appended.entry, previous: found }
+        }
         if (replaces !== undefined) found.replaces = replaces
-        if (scope !== undefined) found.scope = scope
+        if (scope !== undefined) found.scope = normalizeScope(scope) ?? scope
         if (note !== undefined) found.note = note
+        if (rationale !== undefined) found.rationale = rationale
+        if (evidenceRef !== undefined) found.evidenceRef = evidenceRef
         if (askedCount !== undefined) found.askedCount = askedCount
         if (expiresAt !== undefined) found.expiresAt = expiresAt
         if (status !== undefined) found.status = status
         found.updatedAt = nowIso()
-        return found
+        found.revision = (Number.isInteger(found.revision) ? found.revision : 1) + 1
+        renderSpaceViews(state, found.scope?.type === 'space' ? state.spaces[found.scope.id] : undefined)
+        return { entry: found, previous: null }
       })
-      return { text: `已更新账本条目：\n${formatLedgerEntry(entry)}`, entryId: entry.id }
+      return {
+        text: `已更新账本条目：\n${formatLedgerEntry(outcome.entry)}${outcome.previous ? `\n（旧条目 ${outcome.previous.id} 已标记 superseded）` : ''}`,
+        entryId: outcome.entry.id,
+        ...(outcome.previous ? { superseded: outcome.previous.id } : {}),
+      }
     },
   })
 
@@ -951,7 +1153,7 @@ function createTools(store, ctx) {
       const entryId = readText(args.entryId, 'entryId', { required: true, max: 100 })
       const reason = readText(args.reason, 'reason', { required: true, max: 2000 })
       const answer = readText(args.answer, 'answer', { max: 4000 })
-      const entry = await store.mutate(async (state) => {
+      const outcome = await store.mutate(async (state) => {
         const found = requireLedgerEntry(state, entryId)
         found.status = 'done'
         found.closeReason = reason
@@ -960,9 +1162,17 @@ function createTools(store, ctx) {
         }
         found.closedAt = nowIso()
         found.updatedAt = found.closedAt
-        return found
+        found.revision = (Number.isInteger(found.revision) ? found.revision : 1) + 1
+        const current = Number.isInteger(state.ledgerRevision) ? state.ledgerRevision : 0
+        state.ledgerRevision = current + 1
+        renderSpaceViews(state, found.scope?.type === 'space' ? state.spaces[found.scope.id] : undefined)
+        return { entry: found, ledgerRevision: state.ledgerRevision }
       })
-      return { text: `已关闭账本条目 ${entry.id}：${reason}`, entryId: entry.id }
+      return {
+        text: `已关闭账本条目 ${outcome.entry.id}：${reason}`,
+        entryId: outcome.entry.id,
+        ledgerRevision: outcome.ledgerRevision,
+      }
     },
   })
 
@@ -1108,6 +1318,8 @@ function createTools(store, ctx) {
     parameters: json(
       {
         spaceId: string('事项 ID'),
+        since: string('只看该 ISO 时间之后的核对记录'),
+        verdict: string('只看某一结论', { enum: VERDICTS }),
         limit: integer('最多返回几条，1–20，默认 8'),
       },
       ['spaceId'],
@@ -1115,12 +1327,23 @@ function createTools(store, ctx) {
     run: async (args) => {
       const spaceId = readText(args.spaceId, 'spaceId', { required: true, max: 100 })
       const limit = readInteger(args.limit, 'limit', { min: 1, max: 20 }) ?? 8
+      const since = readTimestamp(args.since, 'since')
+      const verdict = readKind(args.verdict, 'verdict', VERDICTS)
       const space = await store.mutate(async (state) => {
         const found = requireSpace(state, spaceId)
-        await store.syncSpaceEdits(found)
+        await store.syncSpaceEdits(found, state)
         return found
       })
-      const records = space.verifications.slice(-limit).reverse()
+      const sinceTime = since ? Date.parse(since) : NaN
+      let records = space.verifications
+        .filter((record) => (verdict ? record.verdict === verdict : true))
+        .filter((record) => {
+          if (!Number.isFinite(sinceTime)) return true
+          const at = Date.parse(record.at ?? '')
+          return Number.isFinite(at) && at >= sinceTime
+        })
+        .slice(-limit)
+        .reverse()
       if (!records.length) return { text: `事项「${space.name}」还没有核对记录。` }
       const lines = records.map((record) => {
         const task = record.taskId ? space.tasks.find((item) => item.id === record.taskId) : undefined
@@ -1133,7 +1356,11 @@ function createTools(store, ctx) {
         }
         return [head, ...tail].join('\n')
       })
-      return { text: `## ${space.name} 最近核对（${records.length}）\n${lines.join('\n')}`, count: records.length }
+      return {
+        text: `## ${space.name} 最近核对（${records.length}）\n${lines.join('\n')}`,
+        count: records.length,
+        refs: records.map((record) => record.id),
+      }
     },
   })
 
@@ -1146,10 +1373,7 @@ function createTools(store, ctx) {
         sessionId: string('目标会话 ID（personal_bot_dsh_inventory 列出）'),
         text: string('要投递的消息正文，作为用户消息追加到目标会话'),
         mode: string('投递方式：queue 追加（默认）或 steer 打断当前轮', { enum: ['queue', 'steer'] }),
-        timeoutMinutes: integer('多久没结束就发“仍在运行”通知，默认 15，范围 1–240', {
-          minimum: 1,
-          maximum: 240,
-        }),
+        timeoutMinutes: integer('多久没结束就发“仍在运行”通知，默认 15，范围 1–240'),
       },
       ['sessionId', 'text'],
     ),
@@ -1189,10 +1413,7 @@ function createTools(store, ctx) {
           string('已经问过且无法回答的会话 ID'),
           '排除这些会话，换下一条候选择',
         ),
-        timeoutMinutes: integer('等待目标回答的超时，默认 15，范围 1–240', {
-          minimum: 1,
-          maximum: 240,
-        }),
+        timeoutMinutes: integer('等待目标回答的超时，默认 15，范围 1–240'),
       },
       ['project', 'question'],
     ),
@@ -1216,6 +1437,8 @@ function createTools(store, ctx) {
         }
       }
       const workspace = matches[0]
+      const projectPath = workspaceDirectory(registry, workspace)
+      const projectPathLabel = projectPath ?? '未知目录'
       const candidates = await listProjectCandidates(
         workspace,
         question,
@@ -1224,7 +1447,7 @@ function createTools(store, ctx) {
       )
       if (candidates.length === 0) {
         return {
-          text: `项目「${workspace.title}」（${workspace.path}）下没有可提问的已有会话；我不能替它回答进展，请让用户指定一条会话或先在该项目开一个会话。`,
+          text: `项目「${workspace.title}」（${projectPathLabel}）下没有可提问的已有会话；我不能替它回答进展，请让用户指定一条会话或先在该项目开一个会话。`,
           found: false,
           workspace: workspace.title,
         }
@@ -1253,7 +1476,7 @@ function createTools(store, ctx) {
         if (!outcome.installed) {
           return {
             text: [
-              `已定位项目「${workspace.title}」（${workspace.path}），选择相关性最高的会话「${candidate.title}」（${candidate.id}）。`,
+              `已定位项目「${workspace.title}」（${projectPathLabel}），选择相关性最高的会话「${candidate.title}」（${candidate.id}）。`,
               `选择理由：${candidate.reasons.join('；') || '无关键词命中，按活跃度排序'}。`,
               `已把问题投递给它；注意当前进程没有启用跨会话通知监听，无法自动判断回答质量或重试。`,
               alternatives ? `备选会话：${alternatives}` : '',
@@ -1286,7 +1509,7 @@ function createTools(store, ctx) {
         if (!unhelpful) {
           return {
             text: [
-              `已定位项目「${workspace.title}」（${workspace.path}），选择并验证了会话「${candidate.title}」（${candidate.id}）。`,
+              `已定位项目「${workspace.title}」（${projectPathLabel}），选择并验证了会话「${candidate.title}」（${candidate.id}）。`,
               `选择理由：${candidate.reasons.join('；') || '无关键词命中，按活跃度排序'}。`,
               `回答：${conclusion}`,
               attempts.length > 1 ? `自动重试记录：\n${formatAttempts(attempts)}` : '',
@@ -1315,7 +1538,7 @@ function createTools(store, ctx) {
       }
       return {
         text: [
-          `项目「${workspace.title}」（${workspace.path}）没有能回答的会话。`,
+          `项目「${workspace.title}」（${projectPathLabel}）没有能回答的会话。`,
           `已自动问过 ${attempts.length} 条，均答非所问、拒绝或超时：`,
           formatAttempts(attempts),
           alternatives ? `其余候选：${alternatives}` : '',
@@ -1529,10 +1752,7 @@ function createTools(store, ctx) {
         project: string('项目路径或工作区名称，例如 D:\\Workspace\\app 或 game-project'),
         task: string('首条任务文本，作为新会话的第一条用户消息'),
         agentPreset: string('可选预设，默认 standard；可填 standard/minimal/cordis/ptc，不要用 personal-bot'),
-        timeoutMinutes: integer('等待首条任务完成的超时，默认 15，范围 1–240', {
-          minimum: 1,
-          maximum: 240,
-        }),
+        timeoutMinutes: integer('等待首条任务完成的超时，默认 15，范围 1–240'),
       },
       ['project', 'task'],
     ),
@@ -1555,16 +1775,20 @@ function createTools(store, ctx) {
         return { text: `没有找到项目「${project}」，未创建会话。`, created: false }
       }
       const workspace = matches[0]
-      const workspaceId = workspace.id ?? workspace.workspaceId
+      const workspaceId = workspaceIdOf(workspace)
       if (!workspaceId) {
         throw new Error(`项目「${workspace.title}」没有可用的 Host workspace id，拒绝创建会话。`)
       }
+      const projectPath = workspaceDirectory(registry, workspace)
+      if (!projectPath) {
+        throw new Error(`项目「${workspace.title}」无法从 Host 工作区环境解析主目录，拒绝创建会话。`)
+      }
       try {
-        const stat = statSync(workspace.path)
+        const stat = statSync(projectPath)
         if (!stat.isDirectory()) throw new Error('路径不是目录')
-        accessSync(workspace.path, fsConstants.W_OK)
+        accessSync(projectPath, fsConstants.W_OK)
       } catch (error) {
-        throw new Error(`目标项目目录不可用：${workspace.path}（${String(error?.message ?? error)}）`)
+        throw new Error(`目标项目目录不可用：${projectPath}（${String(error?.message ?? error)}）`)
       }
       const controller = ctx.get?.('sessionController')
       if (!controller || typeof controller.create !== 'function' || typeof controller.prompt !== 'function') {
@@ -1595,11 +1819,11 @@ function createTools(store, ctx) {
       } catch (error) {
         readbackError = String(error?.message ?? error)
       }
-      if (readbackError || !actualPath || normalizePath(actualPath) !== normalizePath(workspace.path)) {
+      if (readbackError || !actualPath || normalizePath(actualPath) !== normalizePath(projectPath)) {
         return {
           text: [
             `已创建会话 ${sessionId}，但回读到的 cwd 是「${actualPath ?? '未知'}」`,
-            `而不是请求的项目路径「${workspace.path}」。`,
+            `而不是请求的项目路径「${projectPath}」。`,
             readbackError ? `回读失败：${readbackError}` : '会话已存在，但可能没有落到目标工作区。',
             '可处理：在左侧确认该会话实际所在工作区；不要把它当成目标项目的会话继续派活，必要时归档/删除后重试。',
           ].join('\n'),
@@ -1637,7 +1861,7 @@ function createTools(store, ctx) {
       }
       return {
         text: [
-          `已在项目「${workspace.title}」（${workspace.path}）新建可见会话。`,
+          `已在项目「${workspace.title}」（${projectPath}）新建可见会话。`,
           `会话 ID：${sessionId}`,
           `预设：${created.agentPreset ?? requestedPreset}`,
           `回读工作区：${actualPath}`,
@@ -1666,13 +1890,13 @@ function createTools(store, ctx) {
       },
       ['spaceId', 'question'],
     ),
-    run: async (args) => {
+    run: async (args, exec) => {
       const spaceId = readText(args.spaceId, 'spaceId', { required: true, max: 100 })
       const question = readText(args.question, 'question', { required: true, max: 2000 })
       const sessionId = readText(args.sessionId, 'sessionId', { max: 200 })
       const result = await store.mutate(async (state) => {
         const space = requireSpace(state, spaceId)
-        await store.syncSpaceEdits(space)
+        await store.syncSpaceEdits(space, state)
         space.brief.openQuestions ??= []
         const existing = space.brief.openQuestions.find(
           (item) => item.status === 'open' && item.question === question,
@@ -1700,6 +1924,7 @@ function createTools(store, ctx) {
         await store.writeBrief(space)
         return { question: created, created: true, space }
       })
+      noteFocus(exec, result.space.id)
       return {
         text: [
           `${result.created ? '已记录并发出' : '已再次发出'}待决问题「${question}」（${result.question.id}）。`,
@@ -1736,7 +1961,7 @@ function createTools(store, ctx) {
       if ((status === 'shelved' || status === 'expired') && !reason) throw new Error(`${status} 状态必须带 reason。`)
       const result = await store.mutate(async (state) => {
         const space = requireSpace(state, spaceId)
-        await store.syncSpaceEdits(space)
+        await store.syncSpaceEdits(space, state)
         const question = (space.brief.openQuestions ?? []).find((item) => item.id === questionId)
         if (!question) throw new Error(`事项 ${spaceId} 里没有问题 ${questionId}。`)
         if (status === 'open') {
@@ -1829,7 +2054,8 @@ function createTools(store, ctx) {
       for (const workspace of workspaces) {
         const ids = [...(workspace.sessionIds ?? [])]
         if (!includeEmpty && ids.length === 0) continue
-        lines.push('', `### ${workspace.title}`, `路径：${workspace.path} · 会话 ${ids.length}`)
+        const directory = workspaceDirectory(registry, workspace) ?? '未知目录'
+        lines.push('', `### ${workspace.title}`, `路径：${directory} · 会话 ${ids.length}`)
         for (const id of ids.slice(0, 30)) {
           const header = headerById.get(id)
           const title = titleById.get(id) ?? header?.cwd ?? id
@@ -1854,6 +2080,25 @@ function createTools(store, ctx) {
     },
   })
 
+  for (const definition of buildContextTools({
+    store,
+    ctx,
+    budget,
+    userMessagesOf,
+    helpers: {
+      readText,
+      readInteger,
+      readTextList,
+      json,
+      string,
+      integer,
+      boolean,
+      arrayOf,
+    },
+  })) {
+    add(definition)
+  }
+
   return tools
 }
 
@@ -1864,7 +2109,7 @@ function createTools(store, ctx) {
 async function overviewText(store) {
   const state = await store.mutate(async (draft) => {
     const spaces = Object.values(draft.spaces).filter((space) => space.status === 'active')
-    for (const space of spaces) await store.syncSpaceEdits(space)
+    for (const space of spaces) await store.syncSpaceEdits(space, draft)
     return draft
   })
   const spaces = Object.values(state.spaces)
@@ -1983,7 +2228,6 @@ export function apply(ctx, config) {
   // Written only after every registration above succeeded, so the beacon is a
   // real health signal for the preset composition.
   markActivation(directory)
-  return store
 }
 
 /** Names exported for diagnostics and tests. */
@@ -2010,6 +2254,12 @@ export const TOOL_NAMES = [
   'personal_bot_release_check',
   'personal_bot_release_apply',
   'personal_bot_dsh_inventory',
+  'personal_bot_decision_add',
+  'personal_bot_decision_supersede',
+  'personal_bot_decision_confirm',
+  'personal_bot_recall',
+  'personal_bot_context_status',
+  'personal_bot_state_check',
 ]
 
 export { BRIEF_SECTIONS }

@@ -8,16 +8,38 @@
 import { randomUUID } from 'node:crypto'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
-import { MemoryStore, dataRoot, normalizeState } from './lib/store.js'
+import { MemoryStore, dataRoot } from './lib/store.js'
 import { installNotifications } from './lib/notifications.js'
 import { deriveAnswerPairs } from './lib/pairs.js'
+import {
+  addDecision,
+  confirmDecision,
+  listDecisions,
+  retireDecision,
+  supersedeDecision,
+  validateDecisionEnvelope,
+  validateDecisionText,
+} from './lib/decisions.js'
+import { getPublishedContextService, contextStatusStale, contextPendingInjection } from './lib/context-service.js'
+import { workspaceDirectory } from './lib/workspace-compat.js'
 
 export const name = 'personal-bot-ui'
 export const inject = ['webServer']
 
 const PREFIX = '/plugins/dsh-personal-bot'
-const API_VERSION = 2
-const CAPABILITIES = ['state', 'answer', 'brief-sync', 'assistant-workspace', 'pairs', 'accept-task']
+const API_VERSION = 3
+const CAPABILITIES = [
+  'state',
+  'answer',
+  'brief-sync',
+  'assistant-workspace',
+  'pairs',
+  'accept-task',
+  'decisions',
+  'context',
+  'state-pack',
+  'reconcile',
+]
 
 /** Same-origin guard: absent Origin (local tools) is accepted. */
 function trusted(req) {
@@ -28,6 +50,22 @@ function trusted(req) {
   } catch {
     return false
   }
+}
+
+/** Map a decision-layer error code to the HTTP table in the PRD. */
+function sendDecisionError(res, error) {
+  const message = String(error?.message ?? error)
+  const match = message.match(/^([A-Z][A-Z_]+):/)
+  const code = match?.[1] ?? 'VALIDATION_FAILED'
+  const status =
+    code === 'DECISION_NOT_FOUND'
+      ? 404
+      : code === 'MIGRATION_REQUIRED' || code === 'LEDGER_LIMIT' || code === 'CONFLICT'
+        ? 409
+        : code === 'STORE_BUSY'
+          ? 503
+          : 400
+  sendJson(res, status, { ok: false, code, error: message })
 }
 
 function sendJson(res, status, payload) {
@@ -60,19 +98,63 @@ function publicSnapshot(state) {
   return { spaces, ledger }
 }
 
+/** Decisions are ledger facts; the route returns them without internal fields. */
+function publicDecision(entry) {
+  return {
+    id: entry.id,
+    kind: entry.kind,
+    text: entry.text,
+    rationale: entry.rationale ?? null,
+    alternatives: entry.alternatives ?? [],
+    scope: entry.scope ?? null,
+    status: entry.status,
+    supersedes: entry.supersedes ?? [],
+    supersededBy: entry.supersededBy ?? null,
+    sourceConversation: entry.sourceConversation ?? null,
+    sourceQuote: entry.sourceQuote ?? null,
+    sourceMessageId: entry.sourceMessageId ?? null,
+    evidenceRef: entry.evidenceRef ?? null,
+    evidenceNote: entry.evidenceNote ?? null,
+    origin: entry.origin ?? null,
+    confidence: entry.confidence ?? null,
+    createdAt: entry.createdAt ?? null,
+    updatedAt: entry.updatedAt ?? null,
+    closedAt: entry.closedAt ?? null,
+    closeReason: entry.closeReason ?? null,
+    revision: entry.revision ?? 1,
+  }
+}
+
+/** Read the live context service without doing expensive work in `/state`. */
+function contextSnapshot(ctx, state, directory) {
+  const service = ctx.get?.('personalBotContext') ?? getPublishedContextService(directory)
+  if (!service) return { enabled: false, stale: true }
+  const status = service.lastStatus
+  const ledgerRevision = Number.isInteger(state?.ledgerRevision) ? state.ledgerRevision : null
+  return {
+    enabled: true,
+    ...(status ?? {}),
+    stale: contextStatusStale(status),
+    pendingInjection: contextPendingInjection(status, ledgerRevision),
+    ledgerRevision,
+    ...(service.lastPack && !status ? { packChars: service.lastPack.chars, packTokens: service.lastPack.tokens, packHash: service.lastPack.hash } : {}),
+    compactionCount: status?.compactionCount ?? service.compactionCount ?? 0,
+    injectionCount: status?.injectionCount ?? service.injectionCount ?? 0,
+    degraded: status?.degraded ?? service.degraded ?? false,
+  }
+}
+
 async function readState() {
   const directory = dataRoot()
-  const file = path.join(directory, 'state.json')
-  let raw
-  try {
-    raw = await fs.readFile(file, 'utf8')
-  } catch (error) {
-    if (error?.code === 'ENOENT') {
-      return { directory, state: normalizeState({}), missing: true }
-    }
-    throw error
-  }
-  return { directory, state: normalizeState(JSON.parse(raw)), missing: false }
+  const store = new MemoryStore(directory)
+  // MemoryStore refuses a state whose file vanished after the install marker
+  // (or any prior user data) existed; a truly fresh directory still reads empty.
+  const state = await store.read()
+  const exists = await fs
+    .access(path.join(directory, 'state.json'))
+    .then(() => true)
+    .catch(() => false)
+  return { directory, state, missing: !exists }
 }
 
 async function readBody(req, limit = 64 * 1024) {
@@ -84,6 +166,39 @@ async function readBody(req, limit = 64 * 1024) {
     if (size > limit) throw new Error('request body too large')
   }
   return JSON.parse(Buffer.concat(chunks).toString('utf8'))
+}
+
+/** Extract human user messages from a live Session's events, for quote checks. */
+function userMessagesOfEvents(events = []) {
+  const messages = []
+  for (const event of Array.isArray(events) ? events : []) {
+    if (event?.type !== 'user/message') continue
+    const kind = event.data?.source?.kind
+    if (kind !== 'user' && kind !== undefined) continue
+    const content = event.data?.content ?? event.data?.message?.content
+    const text =
+      typeof content === 'string'
+        ? content
+        : Array.isArray(content)
+          ? content
+              .filter((part) => part?.type === 'text')
+              .map((part) => part.text)
+              .join('\n')
+          : ''
+    messages.push({ id: String(event.data?.id ?? event.data?.message?.id ?? event.seq ?? ''), text })
+  }
+  return messages
+}
+
+function liveUserMessages(ctx, sessionId) {
+  if (!sessionId) return null
+  try {
+    const session = ctx.get?.('sessions')?.get?.(sessionId)
+    const events = typeof session?.snapshotEvents === 'function' ? session.snapshotEvents() : null
+    return Array.isArray(events) ? userMessagesOfEvents(events) : null
+  } catch {
+    return null
+  }
 }
 
 function linkedSessionId(space) {
@@ -104,10 +219,17 @@ async function ensureAssistantWorkspace(ctx) {
   if (!registry || typeof registry.list !== 'function' || typeof registry.create !== 'function') {
     return { ok: true, path: directory, registered: false, workspaceId: null }
   }
-  const wanted = path.resolve(directory)
+  const wanted = await fs.realpath(directory).catch(() => path.resolve(directory))
   let workspace = registry
     .list()
-    .find((item) => path.resolve(String(item.path ?? '')) === wanted)
+    .find((item) => {
+      const mainDirectory = workspaceDirectory(registry, item)
+      if (!mainDirectory) return false
+      const candidate = path.resolve(mainDirectory)
+      return process.platform === 'win32'
+        ? candidate.toLowerCase() === wanted.toLowerCase()
+        : candidate === wanted
+    })
   if (!workspace) workspace = await registry.create(directory, '助手空间')
   else if (workspace.title !== '助手空间' && typeof workspace.setTitle === 'function') {
     await workspace.setTitle('助手空间')
@@ -306,6 +428,223 @@ export function apply(ctx) {
               sendJson(res, 200, { ok: true, apiVersion: API_VERSION, capabilities: CAPABILITIES })
               return
             }
+            if (route === '/context' && (req.method === 'GET' || req.method === 'HEAD')) {
+              const { directory, state } = await readState()
+              const service = ctx.get?.('personalBotContext') ?? getPublishedContextService(directory)
+              if (!service) {
+                sendJson(res, 200, {
+                  ok: true,
+                  enabled: false,
+                  stale: true,
+                  context: { enabled: false, stale: true },
+                  at: new Date().toISOString(),
+                })
+                return
+              }
+              let context = service.lastStatus
+              if (!context) {
+                const last = await service.readLastEvent()
+                context = last
+                  ? { available: true, stale: true, fromLog: true, ...last }
+                  : { available: false, code: 'CONTEXT_METER_UNAVAILABLE', stale: true }
+              }
+              context = { ...context, degraded: context.degraded ?? service.degraded ?? false }
+              const ledgerRevision = Number.isInteger(state.ledgerRevision) ? state.ledgerRevision : null
+              const stale = context.available === false || contextStatusStale(context)
+              const pendingInjection = contextPendingInjection(context, ledgerRevision)
+              if (context.available === false && !context.fromLog) {
+                sendJson(res, 503, {
+                  ok: false,
+                  code: 'CONTEXT_METER_UNAVAILABLE',
+                  error: '没有可用的 token meter、assistant usage 或字符估算。',
+                  context: { ...context, stale, pendingInjection, ledgerRevision },
+                  at: new Date().toISOString(),
+                })
+                return
+              }
+              sendJson(res, 200, {
+                ok: true,
+                enabled: true,
+                context: { ...context, stale, pendingInjection, ledgerRevision },
+                at: new Date().toISOString(),
+              })
+              return
+            }
+            if (route === '/decisions' && (req.method === 'GET' || req.method === 'HEAD')) {
+              let params
+              try {
+                params = new URL(req.url ?? '/', 'http://dsh.internal').searchParams
+              } catch {
+                params = new URLSearchParams()
+              }
+              const status = params.get('status') || undefined
+              const scope = params.get('scope') || undefined
+              const limitRaw = params.get('limit')
+              const limit = limitRaw === null ? 50 : Number(limitRaw)
+              if (!Number.isInteger(limit) || limit < 1 || limit > 100) {
+                sendJson(res, 400, { ok: false, code: 'INVALID_QUERY', error: 'limit 必须是 1–100' })
+                return
+              }
+              if (status && !['active', 'candidate', 'superseded', 'shelved', 'done'].includes(status)) {
+                sendJson(res, 400, { ok: false, code: 'INVALID_QUERY', error: 'status 不合法' })
+                return
+              }
+              if (scope && !/^(all|global|space:.+|project:.+)$/.test(scope)) {
+                sendJson(res, 400, { ok: false, code: 'INVALID_QUERY', error: 'scope 只接受 all / space:<id> / project:<path>' })
+                return
+              }
+              const { state } = await readState()
+              const { rows, total } = listDecisions(state, { status, scope, limit })
+              sendJson(res, 200, { ok: true, decisions: rows.map(publicDecision), total, ledgerRevision: state.ledgerRevision })
+              return
+            }
+            if (route === '/decisions' && req.method === 'POST') {
+              let payload
+              try {
+                payload = await readBody(req, 8 * 1024)
+              } catch (error) {
+                sendJson(res, 413, {
+                  ok: false,
+                  code: 'BODY_TOO_LARGE',
+                  error: `invalid JSON body or body too large: ${String(error?.message ?? error)}`,
+                })
+                return
+              }
+              try {
+                const store = new MemoryStore(dataRoot())
+                const messages = liveUserMessages(ctx, payload?.sourceConversation)
+                const result = await store.mutate(async (state) => {
+                  if (state.version < 2) throw new Error('MIGRATION_REQUIRED: 先运行迁移脚本')
+                  const text = validateDecisionText(payload?.text)
+                  validateDecisionEnvelope(payload ?? {})
+                  return addDecision(
+                    state,
+                    {
+                      text,
+                      scope: payload?.scope,
+                      rationale: payload?.rationale,
+                      alternatives: payload?.alternatives,
+                      sourceQuote: payload?.sourceQuote,
+                      sourceMessageId: payload?.sourceMessageId,
+                      sourceConversation: payload?.sourceConversation,
+                      evidenceRef: payload?.evidenceRef,
+                      supersedes: payload?.supersedes ?? [],
+                      origin: 'user',
+                    },
+                    { messages, defaultOrigin: 'user' },
+                  )
+                })
+                sendJson(res, 200, {
+                  ok: true,
+                  decision: publicDecision(result.entry),
+                  superseded: result.superseded ?? [],
+                  duplicate: Boolean(result.duplicate),
+                  ledgerRevision: (await store.read()).ledgerRevision,
+                })
+              } catch (error) {
+                sendDecisionError(res, error)
+              }
+              return
+            }
+            if (route === '/decisions/confirm' && req.method === 'POST') {
+              let payload
+              try {
+                payload = await readBody(req, 8 * 1024)
+              } catch (error) {
+                sendJson(res, 413, { ok: false, code: 'BODY_TOO_LARGE', error: String(error?.message ?? error) })
+                return
+              }
+              try {
+                const store = new MemoryStore(dataRoot())
+                const result = await store.mutate((state) => {
+                  if (state.version < 2) throw new Error('MIGRATION_REQUIRED: 先运行迁移脚本')
+                  return confirmDecision(state, {
+                    entryId: payload?.entryId,
+                    text: payload?.text,
+                    sourceQuote: payload?.sourceQuote,
+                    sourceMessageId: payload?.sourceMessageId,
+                  })
+                })
+                sendJson(res, 200, {
+                  ok: true,
+                  decision: publicDecision(result.entry),
+                  ledgerRevision: (await store.read()).ledgerRevision,
+                })
+              } catch (error) {
+                sendDecisionError(res, error)
+              }
+              return
+            }
+            if (route === '/decisions/supersede' && req.method === 'POST') {
+              let payload
+              try {
+                payload = await readBody(req, 8 * 1024)
+              } catch (error) {
+                sendJson(res, 413, { ok: false, code: 'BODY_TOO_LARGE', error: String(error?.message ?? error) })
+                return
+              }
+              try {
+                const store = new MemoryStore(dataRoot())
+                const messages = liveUserMessages(ctx, payload?.sourceConversation)
+                const result = await store.mutate(async (state) => {
+                  if (state.version < 2) throw new Error('MIGRATION_REQUIRED: 先运行迁移脚本')
+                  return supersedeDecision(
+                    state,
+                    {
+                      entryId: payload?.entryId,
+                      text: payload?.text,
+                      reason: payload?.reason,
+                      sourceQuote: payload?.sourceQuote,
+                      sourceMessageId: payload?.sourceMessageId,
+                      sourceConversation: payload?.sourceConversation,
+                      evidenceRef: payload?.evidenceRef,
+                      origin: 'user',
+                    },
+                    { messages },
+                  )
+                })
+                sendJson(res, 200, {
+                  ok: true,
+                  decision: publicDecision(result.entry),
+                  superseded: result.superseded,
+                  ledgerRevision: (await store.read()).ledgerRevision,
+                })
+              } catch (error) {
+                sendDecisionError(res, error)
+              }
+              return
+            }
+            if (route === '/decisions/retire' && req.method === 'POST') {
+              let payload
+              try {
+                payload = await readBody(req, 8 * 1024)
+              } catch (error) {
+                sendJson(res, 413, { ok: false, code: 'BODY_TOO_LARGE', error: String(error?.message ?? error) })
+                return
+              }
+              try {
+                const store = new MemoryStore(dataRoot())
+                const result = await store.mutate((state) => {
+                  if (state.version < 2) throw new Error('MIGRATION_REQUIRED: 先运行迁移脚本')
+                  return retireDecision(state, { entryId: payload?.entryId, reason: payload?.reason })
+                })
+                sendJson(res, 200, {
+                  ok: true,
+                  decision: publicDecision(result.entry),
+                  ledgerRevision: (await store.read()).ledgerRevision,
+                })
+              } catch (error) {
+                sendDecisionError(res, error)
+              }
+              return
+            }
+            if (
+              route.startsWith('/decisions') &&
+              !['/decisions', '/decisions/confirm', '/decisions/supersede', '/decisions/retire'].includes(route)
+            ) {
+              sendJson(res, 404, { ok: false, code: 'NOT_FOUND', error: `unknown route ${route}` })
+              return
+            }
             if (route === '/answer' && req.method !== 'POST') {
               sendJson(res, 405, { ok: false, error: 'POST required', code: 'method-not-allowed' })
               return
@@ -322,6 +661,7 @@ export function apply(ctx) {
               const question = typeof payload?.question === 'string' ? payload.question.trim() : ''
               const questionId = typeof payload?.questionId === 'string' ? payload.questionId.trim() : ''
               const answer = typeof payload?.answer === 'string' ? payload.answer.trim() : ''
+              const answerSource = payload?.answerSource === 'api' ? 'api' : 'ui'
               const fallbackSessionId =
                 typeof payload?.fallbackSessionId === 'string' ? payload.fallbackSessionId.trim() : ''
               if (!spaceId || (!question && !questionId) || !answer) {
@@ -338,7 +678,7 @@ export function apply(ctx) {
                 result = await store.mutate(async (draft) => {
                   const space = draft.spaces?.[spaceId]
                   if (!space) throw new Error(`事项 ${spaceId} 不存在`)
-                  await store.syncSpaceEdits(space)
+                  await store.syncSpaceEdits(space, draft)
                   const pending = (space.brief?.openQuestions ?? []).find((item) =>
                     questionId ? item.id === questionId : item.question === question,
                   )
@@ -395,6 +735,8 @@ export function apply(ctx) {
                 delivered,
                 sessionId: followupSessionId,
                 deliveryError,
+                answerSource,
+                answeredBy: 'ui',
               })
               return
             }
@@ -468,12 +810,17 @@ export function apply(ctx) {
               const store = new MemoryStore(directory)
               state = await store.mutate(async (draft) => {
                 for (const space of Object.values(draft.spaces ?? {})) {
-                  await store.syncSpaceEdits(space)
+                  await store.syncSpaceEdits(space, draft)
                 }
                 return draft
               })
             }
             const { spaces, ledger } = publicSnapshot(state)
+            const decisions = ledger
+              .filter((entry) => entry.kind === 'decision' && ['active', 'candidate'].includes(entry.status))
+              .slice(0, 100)
+              .map(publicDecision)
+            const context = contextSnapshot(ctx, state, directory)
             const payload = {
               ok: true,
               generatedAt: new Date().toISOString(),
@@ -484,6 +831,13 @@ export function apply(ctx) {
               assistantWorkspaceError,
               spaces,
               ledger,
+              // Additive v3 fields; old clients ignore them.
+              decisions,
+              context,
+              reconcile: state.reconcile ?? null,
+              migrationRequired: state.version < 2,
+              ledgerRevision: state.ledgerRevision,
+              capabilities: CAPABILITIES,
             }
             if (req.method === 'HEAD') {
               res.writeHead(200, { 'Cache-Control': 'no-store' })
@@ -493,7 +847,19 @@ export function apply(ctx) {
             sendJson(res, 200, payload)
           } catch (error) {
             try {
-              sendJson(res, 500, { ok: false, error: String(error?.message ?? error) })
+              if (error?.code === 'STATE_MISSING' || error?.code === 'STATE_CORRUPT') {
+                sendJson(res, 503, {
+                  ok: false,
+                  code: error.code,
+                  error: error.message,
+                  dataDir: error.directory ?? dataRoot(),
+                  backup: error.latestBackup ?? null,
+                  corruptCopy: error.backupPath ?? null,
+                  log: error.logPath ?? path.join(dataRoot(), 'state-errors.log'),
+                })
+              } else {
+                sendJson(res, 500, { ok: false, error: String(error?.message ?? error) })
+              }
             } catch {
               /* response already settled */
             }

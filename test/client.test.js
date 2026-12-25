@@ -11,7 +11,7 @@ test('client half registers the sidebar entry, the main page and its dictionarie
   const source = readFileSync(new URL('../client.js', import.meta.url), 'utf8')
   assert.match(source, /HOST_INFO_ROUTE/)
   assert.match(source, /hostOutdated/)
-  assert.match(source, /response\.status === 404 \|\| response\.status === 405/)
+  assert.match(source, /function isWriteRouteMissing/)
   assert.match(source, /GET only/)
   let registered
   const previousWindow = globalThis.window
@@ -52,6 +52,8 @@ test('client half registers the sidebar entry, the main page and its dictionarie
   const conversationDefinitions = []
   const rightTabTypes = []
   const triggerSources = []
+  const draftCalls = []
+  let draftFocused = 0
   const ctx = {
     effect(callback) {
       return callback()
@@ -104,6 +106,30 @@ test('client half registers the sidebar entry, the main page and its dictionarie
             },
           }
         },
+      },
+      scope(sessionId) {
+        if (sessionId !== 'session-personal') return undefined
+        const actx = {
+          get(name) {
+            if (name !== 'conversation') return undefined
+            return {
+              input: {
+                for(received) {
+                  assert.equal(received, actx, 'insertDraft resolves the input facade for the same session scope')
+                  return {
+                    setDraft(text) {
+                      draftCalls.push(text)
+                    },
+                    focus() {
+                      draftFocused += 1
+                    },
+                  }
+                },
+              },
+            }
+          },
+        }
+        return actx
       },
     },
     sidebarRightTabs: {
@@ -178,6 +204,15 @@ test('client half registers the sidebar entry, the main page and its dictionarie
   const rightInjects = rightBody.options.inject()
   assert.equal(typeof rightInjects.openSession, 'function')
   assert.equal(typeof rightInjects.closeDrawer, 'function')
+  const insertedDraft = rightInjects.insertDraft('session-personal', 'fill me')
+  assert.deepEqual(insertedDraft, { ok: true })
+  assert.deepEqual(draftCalls, ['fill me'], 'insertDraft writes through conversation.input.for(actx).setDraft')
+  assert.equal(draftFocused, 1, 'a successful draft focuses the composer')
+  assert.deepEqual(
+    rightInjects.insertDraft('session-other', 'nope'),
+    { ok: false, reason: 'no-session' },
+    'insertDraft never falls back to another session',
+  )
   assert.ok(
     slotRegistrations.some(
       (item) =>
@@ -214,6 +249,22 @@ test('client half registers the sidebar entry, the main page and its dictionarie
   assert.match(source, /draftQuestion/, 'the unanswered row can pour its quote into the composer')
   assert.match(source, /ignoreQuestion/, 'unanswered questions can be ignored')
   assert.match(source, /\/accept-task/, 'the acceptance gate posts to the host route')
+  assert.match(source, /humanizeError/, 'raw error codes are mapped before display')
+  assert.match(source, /confirmAccept/, 'destructive accept has a confirmation step')
+  assert.match(source, /workspacePickHint/, 'project mode asks the user to pick a project')
+  assert.doesNotMatch(source, /inventory\.workspaces\[0\]\?\.workspaceId/, 'project mode must not bind the first project')
+  assert.match(source, /const \[drafts/, 'row drafts survive switching between rows')
+  assert.match(source, /briefQuestionTexts/, 'transcript questions duplicate the brief are suppressed')
+  assert.match(source, /pb-wb-decision-full/, 'expanded decisions show their full text')
+  assert.match(source, /visibleDecisions/, 'decisions fold instead of rendering everything')
+  assert.match(source, /contextStale/, 'stale context is labelled')
+  assert.match(source, /emptyNextHint/, 'empty states point at the next step')
+  assert.match(source, /stateErrorBanner/, 'state-file failures get a drawer banner')
+  assert.match(source, /STATE_MISSING/, 'a missing state is distinguished from a fresh install')
+  assert.match(source, /corruptCopy/, 'a corrupt state reports the preserved copy')
+  assert.match(source, /contextPercentLabel/, 'context percent formatting distinguishes missing from zero')
+  assert.match(source, /contextNoSample/, 'a missing context sample is explained')
+  assert.match(source, /pendingInjection/, 'ledger revision changes are shown separately from stale')
 
   const header = slotRegistrations.find(
     (item) => item.options.name === 'conversation.session.header.actions',
@@ -256,6 +307,14 @@ test('client half registers the sidebar entry, the main page and its dictionarie
   assert.equal(match.exclusive, true)
   assert.equal(hidden.match({ type: 'user/message', data: { id: 'm-2', source: { kind: 'user' } } }), null)
   assert.equal(hidden.buildViewNode(), null)
+  const statePack = conversationDefinitions.find((definition) => definition.kind === 'personal-bot-state-pack')
+  assert.ok(statePack, 'registers the hidden State Pack definition')
+  const packMatch = statePack.match({
+    type: 'user/message',
+    data: { id: 'msg-pack', source: { kind: 'personal-bot/state-pack' } },
+  })
+  assert.equal(packMatch.exclusive, true)
+  assert.equal(statePack.buildViewNode(), null)
 
   assert.ok(module.inject.includes('inputTriggers'))
   const projectSource = triggerSources.find((source) => source.name === 'personal-bot-project')
@@ -277,6 +336,7 @@ test('client half registers the sidebar entry, the main page and its dictionarie
   const pick = projectSource.onPick({ candidate: rows[0] })
   assert.equal(pick.insert.source, 'personal-bot-project')
   assert.equal(pick.insert.label, 'dsh-personal-bot')
+  assert.equal(JSON.parse(pick.insert.ref).workspaceId, 'w1')
   assert.match(await projectSource.codec.serialize(pick.insert.ref), /dsh-personal-bot/)
 })
 
@@ -409,7 +469,8 @@ test('adopts blank assistant-space sessions and keeps the launcher preset', asyn
     throw new Error(`unexpected client import: ${id}`)
   })
   ctx.get = (name) => (name === 'workspaces' || name === 'sessions' ? ctx[name] : undefined)
-  assert.ok(module.inject.includes('remote.agentPresets'), 'declares the preset remote it uses')
+  assert.ok(module.inject.includes('remote:agentPresets'), 'declares the colon-associated preset remote it uses')
+  assert.ok(module.inject.includes('uiSession:sessionStatus'), 'declares the colon-associated session status service')
   module.apply(ctx)
   await new Promise((resolve) => setTimeout(resolve, 20))
 

@@ -15,7 +15,7 @@ The bundle contributes:
   persona and tool set;
 - a left-sidebar entry and a New-Session-like launcher page;
 - a conversation-header action and the **Workbench** drawer;
-- 22 `personal_bot_*` tools and the `/personal-bot` command;
+- 28 `personal_bot_*` tools and the `/personal-bot` command;
 - a hidden cross-session receipt channel, so a continued session's result
   returns to the coordinator without appearing in the chat.
 
@@ -48,29 +48,23 @@ point them at.
 
 | | |
 |---|---|
-| dsh | `>=0.2.2-rc.1 <0.3.0` (`engines.dsh`) |
-| Node.js | `>=22.19.0` (`engines.node`) |
+| dsh | `^0.4.0-alpha.1` (`engines.dsh`; currently installed version `0.4.0-alpha.1`) |
+| Node.js | `^24.22.3 \|\| >=26.13.1` (`engines.node`, same range as DSH 0.4) |
 | Client | Web; `dsh.client.platform` is `"web"` and the module is injected with `immediately: true` |
 | OS | Windows uses the `pwsh` tool and `npm.cmd`; other platforms use `bash` and `npm` |
 
-### Minimum supported version: dsh 0.2.2-rc.1
+### Current compatibility range: DSH 0.4.0-alpha.1
 
-`engines.dsh` declares `>=0.2.2-rc.1 <0.3.0`. The floor is the latest-first capability this package needs, not a guess:
+`engines.dsh` declares `^0.4.0-alpha.1`, whose lower bound is the installed version tested in this upgrade; it no longer claims support for 0.2.x or 0.3.x. The actual breaking surfaces migrated for 0.4 are:
 
-| Capability | Provided by | First available |
-|---|---|---|
-| Preset declaration (`id` / `plugins` / `name` / `description` / `order`) | `@deepseek-ai/dsh-agent-preset` | `0.1.7-alpha.1` |
-| Delegation preset selection (`agentPreset` + `allowedAgentPresets`) plus `modelSelection` / `modelDiscovery` | `@deepseek-ai/dsh-tool-subagent` | `0.2.2-rc.1` |
-| Session control `sessionController.create` / `prompt` | `@deepseek-ai/dsh-api-session-controller` | `0.1.2-alpha.2` |
-| Client slot registration `ctx.slots.inject` / `register` | `@deepseek-ai/dsh-client-ui-renderer` | `0.2.2-rc.1` (type declarations checked) |
-| Right-sidebar drawer, `present`, `@` input-trigger packages | `dsh-client-ui-sidebar-right` / `dsh-tool-present` / `dsh-client-ui-input-trigger` | `0.1.5-alpha.1` / `0.1.5-alpha.2` / `0.0.1-rc.3` |
-| Bundle install and `dsh.bundle` | `@deepseek-ai/dsh-plugin-manager` | `0.1.6-alpha.2` |
+- Host workspace entities no longer carry `path`; the main directory now comes from `workspaceRegistry.environments.mainDirectory(workspace.defaultEnvironmentId)`. The Web `WorkspaceView.path` is still supplied by DSH.
+- `tokenMeter.measure()` no longer carries the window; use `tokenMeter.contextPressure(session).contextWindow`. Recent session activity now comes from `readSurface().events[].time`.
+- Browser associated service keys use `remote:agentPresets`; property access remains `ctx.remote.agentPresets`.
+- `compaction-basic` explicitly sets `retainTail: true`: DSH 0.4 otherwise quotes recent dialogue in the checkpoint and ignores `retainRatio`.
+- Cordis 4.2 requires plugin `apply` functions to return `void`; tool parameter schemas drop `minimum`/`maximum`, which are outside the DSH 0.4 JSON Schema subset (runtime validation still enforces the bounds).
+- The `subagent` model tool no longer accepts `cwd`. Project work is sent to a visible session in the target workspace through `personal_bot_create_session`; the model-facing preset parameter remains `agent_preset` (the preset config key is `agentPreset`).
 
-The highest requirement is the preset-selection fields of `@deepseek-ai/dsh-tool-subagent`, so the floor is `0.2.2-rc.1`. **Do not lower it further:** on `0.2.1-rc.5` and earlier, `dsh-tool-subagent` only exposes `modelSelectionSettings` and has no `agentPreset` / `allowedAgentPresets` / `modelSelection` / `modelDiscovery`; those keys are either rejected or ignored and child agents fall back to inheriting the coordinator preset, which this package deliberately avoids.
-
-`peerDependencies` stays empty on purpose: the package imports no `@deepseek-ai/*` module at runtime — the Host scans and injects the client module, and the Host side only resolves services through `ctx.get(...)` — so there is no peer range to pin.
-
-Prerelease semantics are handled against the versions actually verified: `>=0.2.2-rc.1 <0.3.0` matches `0.2.2-rc.1` … `0.2.2-rc.5` and `0.2.2` (checked with node-semver), but **not** `0.2.3-alpha.x`. That is deliberate: this package was only verified on the 0.2.2 line, and 0.2.3 alphas are the next, unverified version line. Once 0.2.3 reaches rc and is verified, add an explicit branch (`|| >=0.2.3-rc.1 <0.3.0`).
+Node.js follows DSH 0.4 (tested locally on v26.14.0). The three optional `peerDependencies` (`dsh-agent`, `dsh-llm`, `dsh-session-projection`) are synchronized to `^0.4.0-alpha.1`; when `engines.dsh` is present, DSH uses it alone for plugin version compatibility. The client module is still scanned and injected by the Host, with no build step.
 
 ## Install and enable
 
@@ -80,8 +74,8 @@ Prerelease semantics are handled against the versions actually verified: `>=0.2.
    - the `plugin_manager` tool with `action: install_bundle` and the absolute
      package directory as `target`.
 
-   The package is published to the official npm registry as
-   `dsh-personal-bot@0.1.1`; installing from a local directory still works.
+   The package is published to the official npm registry; the current version
+   is `dsh-personal-bot@0.2.0`, and a local-directory install also uses 0.2.0.
 
 2. The bundle patch (`package.json` → `dsh.bundle.patch` → `cordis.patch.yml`)
    inserts two Loader rows:
@@ -204,26 +198,42 @@ it opens the drawer tab.
 A right-sidebar tab, not a separate page: id `dsh-personal-bot-status`, kind
 `personal-bot-status`, title **工作台 / Workbench**.
 
-Content has three parts:
+Content, top to bottom:
 
-1. **Summary** — three counters: running sessions, active spaces, pending decisions.
-2. **正在运行 / Running now** — sessions whose live status is running. Each row
-   shows the workspace title, the session title, and elapsed time (from the live
-   status `startedAt`, falling back to the session's `updatedAt`). Clicking a row
-   opens that session. Empty state: "当前没有运行中的会话" / "No sessions are
-   running".
-3. **待决策 / Pending decisions** — sessions whose live status has
-   `pendingInteraction`, plus **every** `open` open-question in an **active**
-   space's brief. Display does not require a linked session: an open question is
-   shown even when the space has no task with a `sessionId`. A pending-interaction
-   row opens its session. A question row offers **回复 / Reply** (and **打开会话**
-   only when a task records a `sessionId`); submitting the inline answer writes it
-   back to the brief, sends it to the coordinator as an **internal** hidden
-   message, and removes the question from the open list. The question title is
-   the question itself (single-line ellipsis, full text on hover); the space name
-   is secondary. Long questions/answers clamp to three lines with an
-   expand/collapse control. A collapsed **Decision history** section lists answered,
-   shelved and expired items with question, answer/reason, time and space.
+1. **Header and data state** — refresh (`↻`), settings (`⚙`), close (`×`).
+   Host handshake failures, request timeouts, a missing/corrupt `state.json`,
+   stale/unavailable context, migration-required and fresh installs all get a
+   banner; state-file errors include the backup and `state-errors.log` paths.
+   The context line's `stale` now means only "never sampled" or "no new sample
+   for 10 minutes"; a `ledgerRevision` change shows "Ledger changed; the next
+   turn will re-inject" instead of a false stale warning. A missing `percent`
+   shows `—` + "No sample yet"; a real `0%` still shows `0%`.
+2. **正在运行 / Running now** — running tasks and sessions. Task duration uses
+   `updatedAt` as a fallback; sessions use the live `startedAt`. Clicking a
+   task/session row opens it.
+3. **待处理 / Needs you** — pending-decision sessions, `open` brief questions,
+   unanswered messages and review tasks. More than eight rows fold with an
+   expand control; questions show waiting time, and unanswered rows can be
+   copied to the composer or ignored (ignore asks for confirmation).
+4. **决定 / Decisions** — candidate and active decisions. Candidate count is
+   shown separately next to the title; eight rows are shown first with an
+   expand control. Candidates can be confirmed or ignored (both ask for
+   confirmation); active decisions can be superseded. Expanding shows the full
+   text, source and scope (space name or project path), not a literal `project`
+   or a bare space id.
+5. **待办 / Todos** — queued tasks and brief next steps; eight rows, expandable.
+6. **Empty states** — each empty block gives a next step instead of only a
+   sentence.
+
+**The Decision history section was intentionally removed.** The v2
+`/decisions` endpoint is a decision ledger (active/candidate/retired), not a
+history of answered questions, and `test/client.test.js` asserts that the
+history section is gone. The old README promised a section that no longer
+exists; this is a documentation correction, not a missing feature. Answer
+feedback now distinguishes the two outcomes: success says "answer recorded";
+`delivered: false` says only "saved to the brief, but not delivered to the
+session" and no longer shows success first. Pending transcript rows that match
+a brief question are de-duplicated.
 
 The pending-decision source is the `/state` snapshot. The Host route imports a hand-edited
 `spaces/<id>.md` when that file is newer than `state.json`, then returns the
@@ -236,37 +246,54 @@ It sets the question to `answered`, stores the original answer text, rewrites
 the brief, then sends the answer to the coordinator as an internal
 `personal-bot/notification`-kind followup. That message reaches model context but
 is hidden by the same exclusive chat definition as cross-session receipts, so no
-user bubble appears. The drawer refresh moves the item into **Decision history** and shows
-a saved notice. With no agent to receive the followup it returns
-`delivered: false`; a delivery failure is reported instead of claiming success.
-Answer text is never executed as a command.
+user bubble appears. The drawer only shows "answer recorded"; it no longer moves
+the item into a history section. With no agent to receive the followup it returns
+`delivered: false`; the drawer shows only the not-delivered message, never a
+false success. Answer text is never executed as a command.
+
+**Data safety:** a missing `state.json` first distinguishes a genuinely fresh
+install from a file that used to exist. Only an empty directory may initialize;
+a `.state-initialized` marker, `.backup/*`, `spaces/*.md`, `state.json.*`,
+`context-log.jsonl` or `state-errors.log` makes the read fail with
+`STATE_MISSING`, stops writes, and shows a Workbench banner. Corrupt JSON raises
+`STATE_CORRUPT`, preserves the original and copies it to
+`state.json.corrupt-<hash>`. Before every write the previous `state.json` is
+copied to `.backup/auto-<timestamp>-<suffix>/state.json`; the newest ten are
+kept, and a backup failure aborts the write with `STORE_BACKUP_FAILED`. To
+recover, stop DSH, keep the whole data directory, copy the newest usable
+`.backup/auto-*/state.json` back to `state.json`, and restart. Never replace
+the original with an empty state.
 
 Header actions: refresh (`↻`), settings (`⚙`), close (`×`). The snapshot is
-re-read from the Host route every 5 seconds while the page is visible. The only
-write from the drawer is answering an open question; archiving, deleting and
-renaming remain sidebar actions.
+re-read from the Host route every 5 seconds while the page is visible. Drawer
+writes now include answering, accept/rework, decision confirm/ignore/supersede
+and workspace settings; all require a ready Host, and migration-required
+disables them with a banner. Archiving, deleting and renaming remain sidebar
+actions.
 
-Width: on the first load in a browser, the client calls the layout action
-`setRightbar(300)` once and records `personal-bot.drawer-width-initialized` in
-`localStorage`; it does not set the width again on later loads. Resizing is done
-by DSH's right sidebar (drag handle), and that width belongs to DSH, not to this
-plugin. When the drawer is opened through the show action (launcher / auto-open)
-on a viewport narrower than 900 px, it also asks the layout to show the right bar
-as an overlay; the header toggle only opens the tab.
+Width: the drawer opens at `clamp(360px, 32vw, 560px)` — 32vw bounded to
+360–560 px (461 px at 1440, 560 px at 1920). The responsive width is written on
+every load; the old one-shot `setRightbar(300)` plus
+`personal-bot.drawer-width-initialized` guard used to let later loads fall back
+to DSH's 45vw default. It is written again before an open when the viewport
+changed. A width the user dragged at the same size survives close/reopen; a
+viewport change re-clamps on the next open. Below 900 px no pixel width is
+written: the show action (launcher / auto-open) still asks the layout for the
+existing fullscreen overlay, while the header toggle only opens the tab.
 
 ### Settings (gear)
 
-The gear opens a **centered modal dialog** (backdrop; closes on Esc, backdrop click or close button; focus returns to the gear and the drawer keeps its scroll position); on narrow screens it becomes a full-screen sheet. Existing groups are preserved: Assistant and notifications, Channels, Assistant workspace, Data and diagnostics.
+The gear opens a **centered modal dialog** (backdrop; closes on Esc, backdrop click or close button; focus moves to the close button when it opens, Tab cycles inside the dialog, focus returns to the gear and the drawer keeps its scroll position); on narrow screens it becomes a full-screen sheet. Existing groups are preserved: Assistant and notifications, Channels, Assistant workspace, Data and diagnostics.
 
 | Group | Contents | Status |
 |---|---|---|
 | 助手与通知 / Assistant and notifications | "回执在聊天中显示" / "Show receipts in chat" checkbox | works; stored in `localStorage['personal-bot.show-receipts']` |
-| | "提醒时间偏好" / "Reminder time" select: off, daily 09:00, daily 18:00 | saved in `localStorage['personal-bot.reminder']`; no code in this package reads it |
-| 接入渠道 / Channels | WeChat, Email, Other IM | all disabled with "尚未接入" / "Not connected"; no channel code exists |
-| 数据与诊断 / Data and diagnostics | data directory path and a copy button | read from the `/state` snapshot |
-| 助手工作区 / Assistant workspace | "Use the dedicated workspace" or "Use an existing project directory"; project paths are checked for existence/writability | stored in `localStorage['personal-bot.workspace-mode']` / `['personal-bot.workspace-id']`; affects new sessions only, existing sessions are not moved |
+| | "提醒时间偏好" / "Reminder time" select: off, daily 09:00, daily 18:00 | saved in `localStorage['personal-bot.reminder']`; this version does not schedule reminders and the UI says so |
+| 接入渠道 / Channels | WeChat, Email, Other IM | all disabled with "尚未接入" / "Not connected"; a hint says channel connections are placeholders |
+| 数据与诊断 / Data and diagnostics | data directory path and a copy button | read from the `/state` snapshot; copy failures are shown |
+| 助手工作区 / Assistant workspace | "Use the dedicated workspace" or "Use an existing project directory"; project mode requires an explicit project pick | stored in `localStorage['personal-bot.workspace-mode']` / `['personal-bot.workspace-id']`; affects new sessions only, existing sessions are not moved. A failed save keeps the previous saved choice and reports the error; success shows a notice |
 
-The dedicated workspace lives under the dsh data home as `personal-bot-workspace`; it is created and registered idempotently when the plugin loads or the Workbench is first opened, not only when a new session starts. It is titled **助手空间 / Assistant space** in the sidebar. DSH has no custom workspace icon or separate-group API, so the name and dedicated directory are the distinction; an unusable project path falls back to the dedicated workspace and reports the error in Settings.
+The dedicated workspace lives under the dsh data home as `personal-bot-workspace`; it is created and registered idempotently when the plugin loads or the Workbench is first opened, not only when a new session starts. It is titled **助手空间 / Assistant space** in the sidebar. DSH has no custom workspace icon or separate-group API, so the name and dedicated directory are the distinction; an unusable project path keeps the user's previously saved choice and reports the error in Settings instead of silently switching to the dedicated workspace.
 
 Showing receipts turns the hidden channel off: while the checkbox is on, the
 exclusive chat definition no longer claims `personal-bot/notification` messages,
@@ -368,7 +395,8 @@ Constraints:
 - **Inline answer** — `POST /answer` is the same write-back path: status becomes
   `answered`, the original answer is stored, the brief is rewritten, and the
   answer is sent to the coordinator as an internal hidden followup (not a visible
-  chat message). The drawer moves the item to Decision history and shows a saved notice.
+  chat message). The drawer shows "answer recorded"; the removed history section is
+  no longer promised. A `delivered: false` response only shows the not-delivered message.
 
 `ask_user_question` remains useful for transient UI prompts that do not need
 durable tracking, but it is not a substitute for this mechanism.
@@ -385,20 +413,26 @@ to be readable by the model.
 |---|---|---|
 | `personal_bot_space_create` | `name*`, `goal*`, `projects[]`, `conventions[]` | creates a space with the seven-section brief; returns id and revision |
 | `personal_bot_space_list` | `includeArchived`, `limit` (1–50, default 20) | active spaces with one-line progress and task counts |
-| `personal_bot_space_get` | `spaceId*`, `taskLimit` (1–200, default 20) | full brief, last tasks, last 6 verification records, revision |
-| `personal_bot_space_update` | `spaceId*`, `revision*`, `name`, `goal`, `projects[]`, `progress`, `suggestions[]`, `conventions[]`, `decisions[]`, `log[]`, `openQuestions[]`, `nextSteps[]`, `appendLog`, `status` | writes the brief; returns new revision or a conflict payload with the latest brief |
+| `personal_bot_space_get` | `spaceId*`, `taskLimit` (1–200, default 20), `sections[]`, `sinceRevision`, `verificationLimit` (1–20, default 6) | requested sections only; `unchanged:true` when the revision matches |
+| `personal_bot_space_update` | `spaceId*`, `revision*`, `name`, `goal`, `projects[]`, `progress`, `suggestions[]`, `conventions[]`, `decisions[]`, `log[]`, `openQuestions[]`, `nextSteps[]`, `appendLog`, `status` | writes the brief; decisions/conventions sync to the ledger and return `synced`; conflict payload keeps the latest brief |
 | `personal_bot_task_add` | `spaceId*`, `title*`, `description*`, `doneWhen[]`, `agentName`, `sessionId`, `userWords`, `status` | records a dispatched task under a space |
 | `personal_bot_task_update` | `taskId*`, `status`, `agentName`, `sessionId`, `title`, `description`, `doneWhen[]`, `report`, `note` | updates a task; the task is looked up across all spaces; refuses `completed`/`canceled`/`closed_verified` while the space has an open question |
 | `personal_bot_ask_user` | `spaceId*`, `question*`, `sessionId` | atomically records an `open` question with id/askedCount/lastAskedAt and surfaces it in the drawer; same open question increments at most 3 times |
 | `personal_bot_question_update` | `spaceId*`, `questionId*`, `status*` (`open`/`answered`/`shelved`/`expired`), `answer`, `reason` | lifecycle updates; `answered` requires the answer, `shelved`/`expired` require a reason |
 | `personal_bot_question_audit` | `text*`, `spaceId` | soft HITL self-check for question-shaped sentences with no matching open question; warns, never blocks normal prose |
-| `personal_bot_ledger_add` | `kind*`, `text*`, `replaces` (required for `correction`), `scope`, `expiresAt` (constraints only), `note`, `askedCount` | appends a cross-space ledger entry |
-| `personal_bot_ledger_list` | `kind`, `status`, `includeClosed`, `includeExpired`, `limit` (1–100, default 40) | active entries grouped by kind |
-| `personal_bot_ledger_update` | `entryId*`, `text`, `replaces`, `scope`, `note`, `askedCount`, `expiresAt`, `status` (`active`/`shelved`) | rewrites one entry in place |
+| `personal_bot_ledger_add` | `kind*`, `text*`, `sourceQuote*`, `sourceConversation*`, `replaces`, `supersedes[]`, `scope`, `evidenceRef` (required for `correction`/`constraint`), `expiresAt` (constraints only), `note`, `askedCount` | appends a ledger entry; duplicates return the existing id; 120 active cap |
+| `personal_bot_ledger_list` | `kind`, `status`, `scope`, `sinceRevision`, `includeCandidates`, `includeClosed`, `includeExpired`, `limit` (1–100, default 40) | entries grouped by kind; `unchanged:true` when the revision matches |
+| `personal_bot_ledger_update` | `entryId*`, `text`, `replaces`, `scope`, `rationale`, `evidenceRef`, `note`, `askedCount`, `expiresAt`, `status` (`active`/`shelved`) | v2: changing `text` creates a new entry and supersedes the old one; other fields may change in place |
+| `personal_bot_decision_add` | `text*` (1–200), `scope*`, `rationale`, `alternatives[]`, `sourceConversation`, `sourceQuote`, `sourceMessageId`, `evidenceRef`, `supersedes[]`, `origin` | writes one authoritative decision; scope is `all` / `space:<id>` / `project:<absolute path>`; duplicate active returns the existing id |
+| `personal_bot_decision_supersede` | `entryId*`, `text*`, `reason*`, source fields | adds a new decision and marks the old one `superseded`/`supersededBy`; never rewrites text in place |
+| `personal_bot_decision_confirm` | `entryId*`, `text?`, `sourceQuote?`, `sourceMessageId?` | promotes a miner candidate to active |
+| `personal_bot_recall` | `query`, `mode` (`state`/`history`), `scope`, `kind`, `status`, `since`, `limit` (1–10, default 5) | sourced results; `RECALL_HISTORY_UNAVAILABLE` when history is unavailable |
+| `personal_bot_context_status` | none | pressure, pack size/hash, injection and compaction counts; `CONTEXT_METER_UNAVAILABLE` without meter/usage |
+| `personal_bot_state_check` | none | duplicate/orphan/view/candidate reconcile; reports, never deletes |
 | `personal_bot_ledger_close` | `entryId*`, `reason*`, `answer` | sets `status: done`, `closeReason`, `closedAt`; an answer is appended to `note` |
 | `personal_bot_verify_record` | `spaceId*`, `verdict*`, `taskId`, `sessionId`, `evidence[]`, `outstandingIssues[]`, `deliverables[]` | records an independent verification |
 | `personal_bot_verify_amend` | `verificationId*`, `verdict`, `evidence[]`, `outstandingIssues[]`, `deliverables[]` | amends an existing record instead of deleting it |
-| `personal_bot_verify_list` | `spaceId*`, `limit` (1–20, default 8) | recent verification records |
+| `personal_bot_verify_list` | `spaceId*`, `since`, `verdict`, `limit` (1–20, default 8) | recent verification records plus `refs` |
 | `personal_bot_create_session` | `project*`, `task*`, `agentPreset` (standard/minimal/cordis/ptc), `timeoutMinutes` | creates a **visible** session in that workspace, sends the first task, and returns its `sessionId`; reads back the session cwd and refuses to send the task if it differs from the requested path |
 | `personal_bot_session_send` | `sessionId*`, `text*`, `mode` (`queue`/`steer`, default `queue`), `timeoutMinutes` (1–240, default 15) | prompts an existing session; registers the receipt waiter |
 | `personal_bot_ask_project` | `project*`, `question*`, `excludeSessionIds[]`, `timeoutMinutes` | routes a status question to the most relevant existing session in a project |
@@ -481,13 +515,17 @@ space, and `verify_amend` changes a record in place while keeping its id.
   `mode: steer` interrupts it. A receipt waiter is registered before the prompt;
   if the Host has no notification listener the tool says so in its result.
 - `personal_bot_ask_project` resolves the project by normalized exact path or
-  title, otherwise by path suffix/contains or title contains. Candidates come
+  title, otherwise by path suffix/contains or title contains. On DSH 0.4 the
+  path comes from `workspaceRegistry.environments.mainDirectory(workspace.defaultEnvironmentId)`;
+  the older `workspace.path` is only a fallback without the environment API.
+  Candidates come
   from that workspace's sessions and skip: the calling session, ids in
   `excludeSessionIds`, and sessions whose header origin is `subagent`. If any
   candidate does not run the `personal-bot` preset, only those are considered.
   Each candidate gets a deterministic **relevance score** from its title, the
   last 12 surface events, and the workspace path; matched keywords are reported.
-  Relevance sorts first; running/updated-at only break ties. The tool then asks
+  Relevance sorts first; running state and recent activity only break ties,
+  with activity derived from `readSurface().events[].time`. The tool then asks
   up to three candidates. It evaluates the answer (empty, refusal, too short, or
   no distinctive keyword from the question) and on a bad answer re-ranks the
   remaining sessions using the question plus the failed answer's terms, instead
@@ -501,13 +539,18 @@ space, and `verify_amend` changes a record in place while keeping its id.
 ### Subagent dispatch and continuation
 
 `subagent` itself comes from the preset's `tool-subagent` row, not from this
-package. Personal Bot dispatches work with `cwd` set to the project path and
-`agent_preset` set to one of the allowed shipped presets (`standard`, `minimal`,
-`cordis`, `ptc`; default `standard`) — never `personal-bot`, so workers do not
-inherit the coordinator persona or its memory tools. Continuations for an
-existing worker use `send_message` with its activation name; stopping uses
-`interrupt_agent`. `personal_bot_task_add` / `personal_bot_task_update` record
-what was dispatched and what came back.
+package. DSH 0.4 removed `cwd` from the model tool: a child starts in the
+caller's session directory. Work that depends on a target project therefore
+uses `personal_bot_create_session` to reach a visible session in that
+workspace; `subagent` is reserved for independent analysis that does not need
+the target directory. The model-facing option is still `agent_preset` (the
+patch's config key `agentPreset` selects the default `standard`), allowing
+`standard`, `minimal`, `cordis`, and `ptc` — never `personal-bot`, so workers do
+not inherit the coordinator persona or its memory tools. Continuations for an
+existing worker use `send_message`'s `agent` argument with its returned name
+(stored as `agentName` in task records); stopping uses `interrupt_agent`.
+`personal_bot_task_add` / `personal_bot_task_update` record what was
+dispatched and what came back.
 
 ### Context discipline
 
@@ -515,6 +558,45 @@ The persona tells the agent to read summaries (`space_list`, `ledger_list`)
 instead of loading every brief, and the preset mounts compaction plus
 tool-result pruning (results over 8192 characters are pruned to 4096 head + 1024
 tail characters).
+
+### Context management (state v2)
+
+Long sessions no longer rely on the compaction summary to remember decisions.
+`state.json` moves to `version: 2`; `ledger` is the single authoritative store
+for `decision` / `correction` / `constraint`, and a space's `已定事项` /
+`约定` sections are ledger views. The `personal-bot-context` preset plugin
+builds a bounded `<state-pack>` (target 4,000, hard cap 6,000 characters) and
+appends it as a hidden `user` message in `agent/pre-step`: on the first run,
+on a new turn whose pack hash changed, and unconditionally after every
+`compaction/end`; later steps in the same turn never duplicate it. A message
+whose source kind is `personal-bot/state-pack` is not a human question.
+
+Budgets: one tool result is cut at 8,000 characters; one turn's tool output is
+capped at 20,000 (the next call returns `budgetExceeded` before reading).
+`compaction-basic` uses `thresholdRatio: 0.58`, `retainTail: true`,
+`retainRatio: 0.08`, `maxTokens: 8192`. DSH 0.4 otherwise quotes recent
+dialogue instead of keeping an original tail; `retainTail: true` preserves the
+old behavior. `personal_bot_decision_add` / `decision_supersede` /
+`decision_confirm` write facts; `personal_bot_recall` retrieves cold facts with
+sources (`HISTORY_UNAVAILABLE` when history search is unavailable);
+`personal_bot_context_status` and `personal_bot_state_check` expose the meter
+and reconcile report. Host `apiVersion` is 3 with `/context` and `/decisions`
+CRUD; `/state` only gains fields.
+
+Migration and rollback:
+
+```bash
+node scripts/migrate-context.mjs --dry-run
+node scripts/migrate-context.mjs --apply
+node scripts/rollback-context.mjs --yes
+node scripts/context-selftest.mjs            # 8 end-to-end checks
+node scripts/context-demo.mjs                # decision -> 3 compactions -> next pack
+```
+
+A v1 state makes context management read-only (`MIGRATION_REQUIRED`) until the
+script runs. Setting the `personal-bot-context` config `enabled: false` disables
+injection without touching data. `context-log.jsonl` records numeric events only
+and rotates at 1 MB.
 
 ### `/personal-bot` command
 
@@ -715,9 +797,10 @@ creation, project questions) as needing a restart.
   brand-new user reaches the drawer through the conversation header action; the
   drawer opens automatically only when an existing Personal Bot conversation is
   opened from the entry.
-- Drawer width: the plugin sets 300 px once on first load and then defers to
-  DSH's right sidebar; dragging and width persistence are DSH behavior, and a
-  narrower width (e.g. 260 px) is not reachable through this plugin.
+- Drawer width: `clamp(360px, 32vw, 560px)`; the solved column is 461 px at
+  1440 and 560 px at 1920. Below 900 px the drawer uses the fullscreen overlay
+  and no pixel width is written. Dragging at the same viewport survives
+  close/reopen; a viewport change is re-clamped on the next open.
 - The reminder-time preference is stored but never consumed; nothing schedules
   reminders from this package.
 - Channel rows are placeholders and cannot be connected.
@@ -782,13 +865,15 @@ exercised against a live DSH session while this README was written:
 | `index.js` | package-root anchor; re-exports `apply`, `inject`, `name` from `ui-host.js` |
 | `ui-host.js` | Host row: prefix route, snapshot + answer endpoint, installs the notification listener |
 | `client.js` | browser module: dictionaries, CSS, launcher, drawer, header action, `@` source, hidden receipt definition, slot registrations |
-| `tools.js` | preset tool half: 22 tools, `/personal-bot` command, activation beacon |
+| `tools.js` | preset tool half: 28 tools, `/personal-bot` command, activation beacon |
 | `lib/store.js` | state shape, brief Markdown format/parse, serialized writes, summaries |
 | `lib/notifications.js` | cross-session waiters and internal receipts |
 | `lib/release.js` | confirmation line, confirmation validation, failure translation |
 | `cordis.patch.yml` | bundle patch: anchor row + preset declaration |
 | `locale/{zh,en}.json` | Plugin Manager title/description/detail metadata |
 | `docs/DETAIL.md`, `docs/DETAIL.zh.md`, `docs/preview.svg` | detail page image for the plugin manager |
+| `lib/workspace-compat.js` | DSH 0.4 default-environment directory resolution with legacy view fallback |
+| `lib/context-*.js`, `lib/decisions.js`, `lib/reconcile.js` | state pack, budget, decision ledger, background candidates and reconciliation |
 | `test/*.test.js` | unit tests |
 
 The in-app strings are **not** read from `locale/*.json`: the runtime
@@ -802,20 +887,25 @@ dictionaries live in `client.js` (`const zh = {...}` / `const en = {...}`).
 
 ```sh
 npm test        # node --test "test/*.test.js"
-npm run check   # node --check index.js && node --check lib/store.js
+npm run check   # syntax checks for entry and main modules
 ```
 
-`npm test` currently runs 37 tests in seven files:
+`npm test` currently runs 119 tests in 22 files, all passing. Coverage includes
+storage and revision conflicts, data safety, context packs and budgets,
+decisions/candidates/reconciliation, migration and rollback, background miner,
+cross-session receipts, question gates, client and drawer, Host routes, routing,
+and the DSH 0.4 workspace-environment, TokenMeasurement, activity and tool-schema-subset contracts.
+Per-file case counts are intentionally no longer duplicated here:
 
 | File | Covers |
 |---|---|
-| `test/store.test.js` (21) | space create/list/get/update, revision conflicts, limits, hand-edited mirror import, unrecognizable-brief backup, corrupt-state recovery, ledger invariants and rollback, verification rules, task attachment, `/personal-bot`, activation beacon vs `package.json` version, inventory, `session_send`, `ask_project`, `create_session` (including cwd read-back mismatch), durable ask/lifecycle/closure gate |
-| `test/hitl.test.js` (2) | question-shaped sentence detection, uncovered-question warnings, covered and non-question text |
-| `test/client.test.js` (1) | boots the client factory with stub React/slots/locale: locale registration, sidebar entry (`order -1`), launcher, drawer tab + title, header action preset gating, hidden notification definition (`exclusive`, no view node), `@` source scope/candidates/no-match/pick/serialize |
-| `test/notifications.test.js` (2) | completed receipt, failed receipt, timeout "still running", late final receipt after a timeout, hidden source kind |
-| `test/release.test.js` (2) | exact confirmation string and validation, failure translation for login/OTP/403/409/network |
-| `test/ui-host.test.js` (7) | snapshot filtering/sorting and stripped bookkeeping, client markers, origin/method/route rejection, missing state, hand-edited brief import + inline answer write-back/delivery, version/capability handshake and non-POST answer rejection, assistant workspace creation and project-directory validation |
-| `test/routing.test.js` (2) | relevance beats running activity, explainable keyword matches, refusal/npm-only partial answers rejected, true progress accepted |
+| `test/workspace-compat.test.js` | DSH 0.4 main-directory resolution, legacy fallback, inventory/routing/visible-session creation, activity sorting without `updatedAt` |
+| `test/context-service.test.js` | tool-output budget, context metering, `contextPressure` window, stale and pendingInjection |
+| `test/ui-host.test.js` | snapshot/data-safety routes, answers and decisions, context summary, DSH 0.4 assistant workspace reuse |
+| `test/client.test.js` | client factory and slots, hidden definitions, `@` project source, preset switching and source constraints |
+| `test/store.test.js`, `test/context-tools.test.js`, `test/decisions.test.js` | space/task/verification/ledger tools, decision ledger and context tools |
+| `test/context-pack.test.js`, `test/context-inject.test.js`, `test/miner.test.js`, `test/reconcile.test.js` | state packs, pre-step injection, candidate extraction and reconciliation |
+| `test/state-safety.test.js`, `test/migration.test.js`, `test/notifications.test.js`, `test/routing.test.js`, etc. | state protection, migration/rollback, cross-session receipts and routing |
 
 If your environment prevents the test runner from spawning child processes
 (`spawn EPERM`, common under a restrictive sandbox), run each file in-process

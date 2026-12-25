@@ -56,13 +56,14 @@ async function harness(t) {
       }
     },
   }
-  const store = apply(ctx, {})
+  const applied = apply(ctx, {})
+  assert.equal(applied, undefined, 'Cordis rejects a non-void plugin apply result as an invalid effect')
   t.after(async () => {
     if (previous === undefined) delete process.env.DSH_HOME
     else process.env.DSH_HOME = previous
     await fs.rm(dir, { recursive: true, force: true })
   })
-  return { dir, store, tools, commands }
+  return { dir, tools, commands }
 }
 
 async function call(tools, name, args = {}, exec = {}) {
@@ -424,17 +425,20 @@ test('rolls back a rejected ledger update instead of persisting a broken rule', 
   assert.match(listed.text, /旧做法/)
 })
 
-test('recovers from a corrupt state file with a backup notice', async (t) => {
-  const { tools, dir, commands } = await harness(t)
-  await fs.writeFile(path.join(dir, 'personal-bot', 'state.json'), '{not json', 'utf8')
-  const list = await call(tools, 'personal_bot_space_list')
-  assert.match(list.text, /还没有事项/)
-  const overview = await commands
-    .get('personal-bot')
-    .handler({ rawInput: '', agent: { id: 'sess' }, signal: new AbortController().signal })
-  assert.match(overview.text, /状态文件损坏/)
+test('refuses a corrupt state file instead of treating it as empty', async (t) => {
+  const { tools, dir } = await harness(t)
+  const stateFile = path.join(dir, 'personal-bot', 'state.json')
+  await fs.writeFile(stateFile, '{not json', 'utf8')
+  await assert.rejects(
+    () => call(tools, 'personal_bot_space_list'),
+    /STATE_CORRUPT/,
+    'a corrupt state must not be rewritten as an empty state',
+  )
+  assert.equal(await fs.readFile(stateFile, 'utf8'), '{not json')
   const files = await fs.readdir(path.join(dir, 'personal-bot'))
   assert.ok(files.some((file) => file.startsWith('state.json.corrupt-')))
+  const log = await fs.readFile(path.join(dir, 'personal-bot', 'state-errors.log'), 'utf8')
+  assert.match(log, /STATE_CORRUPT/)
 })
 
 test('backs up an unrecognizable brief once and repairs the mirror', async (t) => {

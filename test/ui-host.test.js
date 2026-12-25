@@ -165,6 +165,47 @@ test('returns an empty snapshot when state.json does not exist', async (t) => {
   assert.deepEqual(payload.ledger, [])
 })
 
+test('refuses to serve empty state after state.json disappears', async (t) => {
+  const { home, route } = await harness(t)
+  await writeState(home, {
+    version: 2,
+    spaces: {
+      sp_1: { id: 'sp_1', name: 'Demo', status: 'active', brief: {}, tasks: [], verifications: [] },
+    },
+    ledger: [],
+  })
+  const first = await call(route, 'GET', '/plugins/dsh-personal-bot/state')
+  assert.equal(first.status, 200)
+  const stateFile = path.join(home, 'personal-bot', 'state.json')
+  await fs.rm(stateFile)
+
+  const res = await call(route, 'GET', '/plugins/dsh-personal-bot/state')
+  assert.equal(res.status, 503)
+  const payload = JSON.parse(res.body)
+  assert.equal(payload.ok, false)
+  assert.equal(payload.code, 'STATE_MISSING')
+  assert.match(payload.error, /不存在|停止读取/)
+  assert.ok(payload.log)
+  await assert.rejects(fs.access(stateFile), 'a refused read must not recreate empty state')
+})
+
+test('refuses a corrupt state instead of serving an empty snapshot', async (t) => {
+  const { home, route } = await harness(t)
+  const directory = path.join(home, 'personal-bot')
+  await fs.mkdir(directory, { recursive: true })
+  const stateFile = path.join(directory, 'state.json')
+  await fs.writeFile(stateFile, '{not json', 'utf8')
+
+  const res = await call(route, 'GET', '/plugins/dsh-personal-bot/state')
+  assert.equal(res.status, 503)
+  const payload = JSON.parse(res.body)
+  assert.equal(payload.code, 'STATE_CORRUPT')
+  assert.match(payload.corruptCopy, /state\.json\.corrupt-/)
+  assert.equal(await fs.readFile(stateFile, 'utf8'), '{not json')
+  const files = await fs.readdir(directory)
+  assert.ok(files.some((name) => name.startsWith('state.json.corrupt-')))
+})
+
 test('accept-task closes a review_ready task or writes the rework reason back', async (t) => {
   const { home, route } = await harness(t)
   await writeState(home, {
@@ -213,8 +254,10 @@ test('reports a version/capability handshake and rejects non-POST answer with a 
   assert.equal(version.status, 200)
   const payload = JSON.parse(version.body)
   assert.equal(payload.ok, true)
-  assert.equal(payload.apiVersion, 2)
+  assert.equal(payload.apiVersion, 3)
   assert.ok(payload.capabilities.includes('answer'))
+  assert.ok(payload.capabilities.includes('decisions'))
+  assert.ok(payload.capabilities.includes('context'))
 
   const wrongMethod = await call(route, 'GET', '/plugins/dsh-personal-bot/answer')
   assert.equal(wrongMethod.status, 405)
@@ -346,4 +389,117 @@ test('imports a hand-edited brief and answers an open question inline', async (t
   const brief = await fs.readFile(path.join(directory, 'spaces', 'sp_answer.md'), 'utf8')
   assert.match(brief, /answered/)
   assert.match(brief, /用官方 registry/)
+})
+
+test('context stale is age-based and ledger revision is pending injection', async (t) => {
+  const service = {
+    lastStatus: {
+      at: new Date().toISOString(),
+      ledgerRevision: 7,
+      percent: 12,
+      packChars: 748,
+      compactionCount: 0,
+    },
+    lastPack: null,
+    compactionCount: 0,
+    injectionCount: 0,
+    degraded: false,
+  }
+  const { home, route } = await harness(t, { personalBotContext: service })
+  await writeState(home, { version: 2, ledgerRevision: 16, spaces: {}, ledger: [] })
+
+  const stateRes = await call(route, 'GET', '/plugins/dsh-personal-bot/state')
+  assert.equal(stateRes.status, 200)
+  const statePayload = JSON.parse(stateRes.body)
+  assert.equal(statePayload.context.stale, false)
+  assert.equal(statePayload.context.pendingInjection, true)
+  assert.equal(statePayload.context.ledgerRevision, 16)
+
+  const contextRes = await call(route, 'GET', '/plugins/dsh-personal-bot/context')
+  assert.equal(contextRes.status, 200)
+  const contextPayload = JSON.parse(contextRes.body)
+  assert.equal(contextPayload.context.stale, false)
+  assert.equal(contextPayload.context.pendingInjection, true)
+  assert.equal(contextPayload.context.ledgerRevision, 16)
+})
+
+test('context without a recent sample is stale, while a real 0 percent stays 0', async (t) => {
+  const service = {
+    lastStatus: {
+      at: new Date(Date.now() - 11 * 60 * 1000).toISOString(),
+      ledgerRevision: 16,
+      percent: 0,
+      packChars: 748,
+      compactionCount: 0,
+    },
+    lastPack: null,
+    compactionCount: 0,
+    injectionCount: 0,
+    degraded: false,
+  }
+  const { home, route } = await harness(t, { personalBotContext: service })
+  await writeState(home, { version: 2, ledgerRevision: 16, spaces: {}, ledger: [] })
+  const payload = JSON.parse((await call(route, 'GET', '/plugins/dsh-personal-bot/state')).body)
+  assert.equal(payload.context.stale, true)
+  assert.equal(payload.context.pendingInjection, false)
+  assert.equal(payload.context.percent, 0)
+})
+
+test('context reports stale when it has never sampled', async (t) => {
+  const service = {
+    lastStatus: null,
+    lastPack: { chars: 748, tokens: 100, hash: 'h' },
+    compactionCount: 0,
+    injectionCount: 0,
+    degraded: false,
+  }
+  const { home, route } = await harness(t, { personalBotContext: service })
+  await writeState(home, { version: 2, ledgerRevision: 2, spaces: {}, ledger: [] })
+  const payload = JSON.parse((await call(route, 'GET', '/plugins/dsh-personal-bot/state')).body)
+  assert.equal(payload.context.stale, true)
+  assert.equal(payload.context.pendingInjection, false)
+  assert.equal(payload.context.percent, undefined)
+  assert.equal(payload.context.packChars, 748)
+})
+
+test('reuses the assistant workspace through a DSH 0.4 default environment', async (t) => {
+  let created = null
+  let createCalls = 0
+  let renameCalls = 0
+  const registry = {
+    list: () => (created ? [created.entity] : []),
+    async create(directory, title) {
+      createCalls += 1
+      created = { directory, entity: null }
+      created.entity = {
+        id: 'w-assistant-040',
+        title,
+        defaultEnvironmentId: 'env-assistant-040',
+        sessionIds: [],
+        async setTitle(next) {
+          renameCalls += 1
+          created.entity.title = next
+        },
+      }
+      return created.entity
+    },
+    environments: {
+      mainDirectory(id) {
+        assert.equal(id, 'env-assistant-040')
+        return created.directory
+      },
+    },
+  }
+  const { route } = await harness(t, { workspaceRegistry: registry })
+  const first = await call(route, 'POST', '/plugins/dsh-personal-bot/assistant-workspace')
+  assert.equal(first.status, 200)
+  const payload = JSON.parse(first.body)
+  assert.equal(payload.registered, true)
+  assert.equal(payload.workspaceId, 'w-assistant-040')
+  assert.equal(payload.path, created.directory)
+  const second = await call(route, 'POST', '/plugins/dsh-personal-bot/assistant-workspace')
+  assert.equal(second.status, 200)
+  assert.equal(JSON.parse(second.body).workspaceId, 'w-assistant-040')
+  assert.equal(createCalls, 1, 'the existing environment-backed workspace is reused')
+  assert.equal(renameCalls, 0, 'a correctly titled workspace is not renamed')
 })
